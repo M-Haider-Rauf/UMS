@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Themes.Fluent;
 
 namespace UniversityManagementSystem;
 
@@ -22,7 +21,7 @@ public sealed class App : Application
     public override void Initialize()
     {
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
-        Styles.Add(new FluentTheme());
+        UiTheme.Install(this);
     }
 
     public override void OnFrameworkInitializationCompleted()

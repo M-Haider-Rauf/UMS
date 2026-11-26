@@ -1,7 +1,9 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -12,11 +14,13 @@ internal sealed class MainWindow : Window
 {
     private readonly UniversityDatabase _database;
     private readonly Grid _application = new();
-    private readonly Border _sidebar = new();
+    private readonly Border _sidebar = Ui.Card(padding: new Thickness(12));
     private readonly ContentControl _pageHost = new();
     private readonly TextBlock _status = Ui.MutedText("Ready", 12);
     private readonly ComboBox _termSelector;
+    private readonly List<(Button Button, TextBlock Label, Ellipse Node)> _navigationItems = [];
     private Button? _menuButton;
+    private TextBlock? _toolbarUsername;
     private string _username = string.Empty;
     private string _route = "overview";
     private string _archiveMode = "Active records";
@@ -50,7 +54,7 @@ internal sealed class MainWindow : Window
         _termSelector = Ui.Select(database.GetChoices(
             "SELECT Id,Name FROM Term WHERE IsArchived=0 ORDER BY CASE Status WHEN 'Active' THEN 0 WHEN 'Upcoming' THEN 1 ELSE 2 END,StartDate DESC"));
         if (_termSelector.Items.Count == 0)
-            _termSelector.Items.Add(new ComboBoxItem { Content = "No academic terms", Tag = string.Empty });
+            _termSelector.Items.Add(Ui.ChoiceItem("No academic terms", string.Empty));
         if (long.TryParse(Ui.SelectedId(_termSelector), CultureInfo.InvariantCulture, out var firstTerm))
             _termId = firstTerm;
         _termSelector.SelectionChanged += (_, _) =>
@@ -62,7 +66,7 @@ internal sealed class MainWindow : Window
             else
                 _termId = 0;
             if (_route == "overview")
-                RenderCurrentPage();
+                RenderCurrentPage(refreshTermSelector: false);
         };
 
         Title = "University · Registrar";
@@ -73,6 +77,11 @@ internal sealed class MainWindow : Window
         Background = Ui.Ground;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         KeyDown += OnKeyDown;
+        PropertyChanged += (_, args) =>
+        {
+            if (args.Property == ClientSizeProperty)
+                UpdateShellLayout();
+        };
 
         if (database.NeedsSetup)
             ShowAuthentication(firstRun: true);
@@ -99,7 +108,9 @@ internal sealed class MainWindow : Window
             _username = username;
             BuildApplicationShell();
         });
-        Content = new Border { Background = Ui.Ground, Child = panel };
+        var scroll = Ui.Scroll(panel);
+        scroll.VerticalContentAlignment = VerticalAlignment.Center;
+        Content = scroll;
     }
 
     private void BuildApplicationShell()
@@ -113,16 +124,14 @@ internal sealed class MainWindow : Window
 
         _application.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(228)));
         _application.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-        _application.RowDefinitions.Add(new RowDefinition(GridLength.Star));
         _application.Background = Ui.Ground;
+        _application.Margin = new Thickness(16);
 
         BuildSidebar();
         Grid.SetColumn(_sidebar, 0);
         _application.Children.Add(_sidebar);
 
-        var main = new Grid { RowSpacing = 0 };
-        main.RowDefinitions.Add(new RowDefinition(new GridLength(56)));
-        main.RowDefinitions.Add(new RowDefinition(GridLength.Star));
+        var main = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 12 };
         Grid.SetColumn(main, 1);
         _application.Children.Add(main);
 
@@ -130,72 +139,30 @@ internal sealed class MainWindow : Window
         Grid.SetRow(toolbar, 0);
         main.Children.Add(toolbar);
 
-        var sheet = new Border
-        {
-            Margin = new Thickness(0, 0, 8, 8),
-            Background = Ui.Sheet,
-            BorderBrush = Ui.Border,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(16)
-        };
-        var sheetGrid = new Grid();
-        sheetGrid.RowDefinitions.Add(new RowDefinition(GridLength.Star));
-        sheetGrid.RowDefinitions.Add(new RowDefinition(new GridLength(30)));
-        _pageHost.Margin = new Thickness(24, 20, 24, 8);
-        Grid.SetRow(_pageHost, 0);
-        sheetGrid.Children.Add(_pageHost);
-        var footer = new Border
-        {
-            BorderBrush = Ui.Rule,
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(24, 3)
-        };
-        footer.Child = new StackPanel
+        Grid.SetRow(_pageHost, 1);
+        main.Children.Add(_pageHost);
+        var footer = Ui.Card(new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Spacing = 6,
-            Children = { Ui.Text("University", 11, Ui.Muted), Ui.Text("/", 11, Ui.Border), _status }
-        };
-        Grid.SetRow(footer, 1);
-        sheetGrid.Children.Add(footer);
-        sheet.Child = sheetGrid;
-        Grid.SetRow(sheet, 1);
-        main.Children.Add(sheet);
+            Spacing = 8,
+            Children = { Ui.MutedText("University", 11), Ui.MutedText("/", 11), _status }
+        }, new Thickness(16, 6));
+        Grid.SetRow(footer, 2);
+        main.Children.Add(footer);
 
         Content = _application;
-        _application.SizeChanged += (_, _) => UpdateShellLayout();
         UpdateShellLayout();
         RenderCurrentPage();
     }
 
     private void BuildSidebar()
     {
-        var layout = new Grid();
-        layout.RowDefinitions.Add(new RowDefinition(new GridLength(76)));
-        layout.RowDefinitions.Add(new RowDefinition(GridLength.Star));
-        var identity = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 10, 0) };
-        identity.Children.Add(new Border
-        {
-            Child = Ui.Text("U", 19, Ui.Accent, FontWeight.SemiBold),
-            Width = 38,
-            Height = 38,
-            BorderBrush = Ui.Border,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Background = Ui.Sheet,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        identity.Children.Add(new StackPanel
-        {
-            Spacing = 0,
-            Children = { Ui.Text("University", 15, Ui.Ink, FontWeight.SemiBold), Ui.MutedText("Registrar workspace", 11) }
-        });
-        Grid.SetRow(identity, 0);
+        var layout = new Grid { RowDefinitions = new RowDefinitions("64,*"), RowSpacing = 4 };
+        var identity = Ui.Identity(40);
+        identity.Margin = new Thickness(6, 0);
         layout.Children.Add(identity);
 
-        var groups = new StackPanel { Spacing = 16, Margin = new Thickness(12, 6, 12, 16) };
+        var groups = new StackPanel { Spacing = 12, Margin = new Thickness(2, 4) };
         var groupName = string.Empty;
         StackPanel? currentGroup = null;
         foreach (var item in Navigation)
@@ -203,9 +170,10 @@ internal sealed class MainWindow : Window
             if (item.Group != groupName)
             {
                 groupName = item.Group;
-                currentGroup = new StackPanel { Spacing = 3 };
-                currentGroup.Children.Add(Ui.Text(item.Group, 11, Ui.Muted, FontWeight.Medium));
-                currentGroup.Margin = new Thickness(8, 0, 0, 6);
+                currentGroup = new StackPanel { Spacing = 2 };
+                var groupLabel = Ui.MutedText(item.Group, 11);
+                groupLabel.Margin = new Thickness(12, 0, 0, 4);
+                currentGroup.Children.Add(groupLabel);
                 groups.Children.Add(currentGroup);
             }
             var button = CreateNavigationButton(item.Id, item.Label);
@@ -216,47 +184,51 @@ internal sealed class MainWindow : Window
         Grid.SetRow(navScroll, 1);
         layout.Children.Add(navScroll);
         _sidebar.Child = layout;
-        _sidebar.Background = Ui.Ground;
-        _sidebar.BorderBrush = Ui.Border;
-        _sidebar.BorderThickness = new Thickness(0, 0, 1, 0);
+        UpdateNavigationSelection();
     }
 
     private Button CreateNavigationButton(string id, string label)
     {
-        var button = new Button
+        var text = Ui.Text(label);
+        var node = new Ellipse
         {
-            Content = label,
-            Tag = id,
-            Height = 38,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(12, 0),
-            Background = id == _route ? Ui.Active : Brushes.Transparent,
-            Foreground = id == _route ? Ui.Ink : Ui.Muted,
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(6),
-            FontFamily = Ui.BodyFont,
-            FontSize = 13,
-            FontWeight = id == _route ? FontWeight.Medium : FontWeight.Normal
+            Fill = Ui.Accent,
+            Width = 6,
+            Height = 6,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        button.PointerEntered += (_, _) =>
-        {
-            if (id != _route)
-                button.Background = Ui.Active;
-        };
-        button.PointerExited += (_, _) =>
-        {
-            if (id != _route)
-                button.Background = Brushes.Transparent;
-        };
-        button.GotFocus += (_, _) => button.BorderBrush = Ui.Accent;
-        button.LostFocus += (_, _) => button.BorderBrush = Brushes.Transparent;
+        var item = new Grid { ColumnDefinitions = new ColumnDefinitions("6,*"), ColumnSpacing = 8, Children = { node, text } };
+        Grid.SetColumn(text, 1);
+        var button = Ui.Button(label);
+        button.Content = item;
+        button.Tag = id;
+        button.MinHeight = 36;
+        button.Padding = new Thickness(12, 5);
+        button.BorderThickness = new Thickness(0);
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.Classes.Add("quiet");
+        AutomationProperties.SetName(button, label);
         button.Click += (_, _) => Navigate(id);
+        _navigationItems.Add((button, text, node));
         return button;
+    }
+
+    private void UpdateNavigationSelection()
+    {
+        foreach (var (button, label, node) in _navigationItems)
+        {
+            var active = Equals(button.Tag, _route);
+            button.Classes.Set("selected-navigation", active);
+            label.Foreground = active ? Ui.AccentHover : Ui.Muted;
+            label.FontWeight = active ? FontWeight.SemiBold : FontWeight.Medium;
+            node.Opacity = active ? 1 : 0;
+        }
     }
 
     private Control BuildToolbar()
     {
-        var grid = new Grid { ColumnSpacing = 12, Margin = new Thickness(20, 8, 28, 8) };
+        var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
         grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
@@ -281,28 +253,40 @@ internal sealed class MainWindow : Window
         var term = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         term.Children.Add(Ui.MutedText("Term", 12));
         _termSelector.MinWidth = 190;
+        _termSelector.MaxWidth = 280;
         term.Children.Add(_termSelector);
         Grid.SetColumn(term, 2);
         grid.Children.Add(term);
 
         var account = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
-        account.Children.Add(Ui.Text(_username, 13, Ui.Ink, FontWeight.Medium));
+        var username = Ui.Text(_username, 13, Ui.Ink, FontWeight.SemiBold);
+        username.MaxWidth = 160;
+        username.TextWrapping = TextWrapping.NoWrap;
+        username.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(username, _username);
+        _toolbarUsername = username;
+        account.Children.Add(username);
         var logout = Ui.Button("Sign out");
         logout.Click += (_, _) => ShowAuthentication(firstRun: false);
         account.Children.Add(logout);
         Grid.SetColumn(account, 3);
         grid.Children.Add(account);
-        return grid;
+        return Ui.Card(grid, new Thickness(16, 8));
     }
 
     private void UpdateShellLayout()
     {
         if (_application.ColumnDefinitions.Count < 2)
             return;
-        var width = Bounds.Width > 0 ? Bounds.Width : Width;
+        var width = ClientSize.Width > 0 ? ClientSize.Width : Width;
         var narrow = width < 1120;
         _application.ColumnDefinitions[0].Width = new GridLength(narrow && !_sidebarOpen ? 0 : 228);
         _sidebar.IsVisible = !narrow || _sidebarOpen;
+        _application.ColumnSpacing = _sidebar.IsVisible ? 16 : 0;
+        var compactToolbar = narrow && _sidebarOpen;
+        _termSelector.MaxWidth = compactToolbar ? 200 : 280;
+        if (_toolbarUsername is not null)
+            _toolbarUsername.MaxWidth = compactToolbar ? 96 : 160;
         if (_menuButton is not null)
             _menuButton.IsVisible = narrow;
     }
@@ -312,27 +296,13 @@ internal sealed class MainWindow : Window
         _route = route;
         _sidebarOpen = false;
         UpdateShellLayout();
-        if (_sidebar.Child is Grid grid && grid.Children.Count > 1 && grid.Children[1] is ScrollViewer scroll && scroll.Content is StackPanel groups)
-        {
-            foreach (var child in groups.Children)
-            {
-                if (child is not StackPanel group)
-                    continue;
-                foreach (var control in group.Children.Skip(1).OfType<Button>())
-                {
-                    var active = control.Tag?.ToString() == route;
-                    control.Background = active ? Ui.Active : Brushes.Transparent;
-                    control.Foreground = active ? Ui.Ink : Ui.Muted;
-                    control.FontWeight = active ? FontWeight.Medium : FontWeight.Normal;
-                }
-            }
-        }
+        UpdateNavigationSelection();
         RenderCurrentPage();
     }
 
-    private void RenderCurrentPage()
+    private void RenderCurrentPage(bool refreshTermSelector = true)
     {
-        if (_route == "overview")
+        if (_route == "overview" && refreshTermSelector)
             RefreshTermSelector();
         _pageHost.Content = _route switch
         {
@@ -356,9 +326,9 @@ internal sealed class MainWindow : Window
         _refreshingTermSelector = true;
         _termSelector.Items.Clear();
         foreach (var choice in choices)
-            _termSelector.Items.Add(new ComboBoxItem { Content = choice.Label, Tag = choice.Id });
+            _termSelector.Items.Add(Ui.ChoiceItem(choice.Label, choice.Id));
         if (choices.Count == 0)
-            _termSelector.Items.Add(new ComboBoxItem { Content = "No academic terms", Tag = string.Empty });
+            _termSelector.Items.Add(Ui.ChoiceItem("No academic terms", string.Empty));
         var selectedIndex = -1;
         for (var index = 0; index < _termSelector.Items.Count; index++)
         {
@@ -380,14 +350,15 @@ internal sealed class MainWindow : Window
 
     private Control PageFrame(string title, string description, Control? action, Control content)
     {
-        var root = Ui.Vertical(20);
-        var heading = new Grid { ColumnSpacing = 16 };
+        var root = Ui.Vertical(16);
+        root.Margin = new Thickness(4, 4, 4, 12);
+        var heading = new Grid { ColumnSpacing = 16, Margin = new Thickness(4, 4, 4, 0) };
         heading.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         if (action is not null)
             heading.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
         var copy = Ui.Vertical(4);
         copy.Children.Add(Ui.PageTitle(title));
-        copy.Children.Add(Ui.MutedText(description, 13));
+        copy.Children.Add(Ui.Text(description, 13, Ui.CanvasInk));
         Grid.SetColumn(copy, 0);
         heading.Children.Add(copy);
         if (action is not null)
@@ -406,9 +377,9 @@ internal sealed class MainWindow : Window
         var data = _database.GetDashboard(_termId);
         var addStudent = Ui.Button("Register student", primary: true);
         addStudent.Click += async (_, _) => await OpenEntityEditor(Catalogue.Entities["students"]);
-        var body = Ui.Vertical(20);
+        var body = Ui.Vertical();
 
-        var metrics = new Grid { ColumnSpacing = 0 };
+        var metrics = new Grid { ColumnSpacing = 12 };
         metrics.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         metrics.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         metrics.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
@@ -417,16 +388,17 @@ internal sealed class MainWindow : Window
         AddMetric(metrics, 1, "Faculty", data.Faculty, "faculty");
         AddMetric(metrics, 2, "Courses", data.Courses, "courses");
         AddMetric(metrics, 3, "Departments", data.Departments, "departments");
-        body.Children.Add(Ui.Card(metrics, new Thickness(6, 16)));
+        body.Children.Add(Ui.Card(metrics, new Thickness(16)));
 
         var finance = Ui.Row(
-            (BuildBalanceCard("Tuition outstanding", data.TuitionOutstanding, "View student fees", "tuition"), 1),
+            (BuildBalanceCard("Tuition outstanding", data.TuitionOutstanding, "View student fees", "tuition", inverted: true), 1),
             (BuildBalanceCard("Faculty salaries due", data.SalariesOutstanding, "View salary records", "salaries"), 1));
+        finance.ColumnSpacing = 16;
         body.Children.Add(finance);
 
         var monitoring = BuildOfferingMonitor(data.Offerings);
         var attention = BuildAttentionCard(data.Offerings);
-        body.Children.Add(Ui.Row((monitoring, 1.85), (attention, 1.0)));
+        body.Children.Add(Ui.DashboardRow(monitoring, attention));
 
         var termDescription = _termId == 0
             ? "Showing the current or next available term. Choose a term in the top bar."
@@ -437,41 +409,44 @@ internal sealed class MainWindow : Window
 
     private void AddMetric(Grid grid, int column, string label, int value, string target)
     {
-        var metric = new Button
+        var metric = Ui.Button(label);
+        metric.Content = new StackPanel
         {
-            Content = new StackPanel
+            Spacing = 4,
+            Children =
             {
-                Spacing = 2,
-                Children = { Ui.Text(value.ToString("N0", CultureInfo.InvariantCulture), 27, Ui.Ink, FontWeight.Medium), Ui.MutedText(label, 13) }
-            },
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(14, 0),
-            MinHeight = 70
+                Ui.Figure(value.ToString("N0", CultureInfo.InvariantCulture), 24, strong: true),
+                Ui.MutedText(label)
+            }
         };
+        metric.Classes.Add("well");
+        metric.CornerRadius = Ui.WellRadius;
+        metric.BorderBrush = Ui.CoreStroke;
+        metric.HorizontalAlignment = HorizontalAlignment.Stretch;
+        metric.VerticalAlignment = VerticalAlignment.Stretch;
+        metric.HorizontalContentAlignment = HorizontalAlignment.Left;
+        metric.Padding = new Thickness(16, 10);
+        AutomationProperties.SetName(metric, $"{value.ToString("N0", CultureInfo.InvariantCulture)} {label}");
         metric.Click += (_, _) => Navigate(target);
         grid.Children.Add(metric);
         Grid.SetColumn(metric, column);
-        if (column < 3)
-        {
-            var rule = new Border { Width = 1, Background = Ui.Rule, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Stretch };
-            Grid.SetColumn(rule, column);
-            grid.Children.Add(rule);
-        }
     }
 
-    private Control BuildBalanceCard(string title, decimal value, string link, string route)
+    private Control BuildBalanceCard(string title, decimal value, string link, string route, bool inverted = false)
     {
-        var body = Ui.Vertical(12);
-        body.Children.Add(Ui.MutedText(title, 13));
-        body.Children.Add(Ui.Text(Ui.Money(value, _database.Currency), 24, Ui.Ink, FontWeight.Medium));
-        body.Children.Add(Ui.MutedText("Across open balances", 12));
+        var body = Ui.Vertical(6);
+        var secondary = inverted ? Ui.MutedOnDark : Ui.Muted;
+        body.Children.Add(Ui.Text(title, 13, secondary, FontWeight.SemiBold));
+        var amount = Ui.Figure(Ui.Money(value, _database.Currency), 24, strong: true, color: inverted ? Ui.Sheet : Ui.Ink);
+        amount.TextWrapping = TextWrapping.Wrap;
+        body.Children.Add(amount);
+        body.Children.Add(Ui.Text("Across open balances", 12, secondary));
         var button = Ui.Button(link);
         button.HorizontalAlignment = HorizontalAlignment.Left;
+        button.Margin = new Thickness(0, 2, 0, 0);
         button.Click += (_, _) => Navigate(route);
         body.Children.Add(button);
-        return Ui.Card(body, new Thickness(18, 16));
+        return Ui.Card(body, new Thickness(20, 16), inverted: inverted);
     }
 
     private Control BuildOfferingMonitor(IReadOnlyList<DashboardOffering> offerings)
@@ -480,7 +455,7 @@ internal sealed class MainWindow : Window
         body.Children.Add(Ui.SectionTitle("Course progress"));
         body.Children.Add(Ui.MutedText("Enrollment, attendance, and marks for the selected term.", 12));
         var table = new StackPanel { Spacing = 0 };
-        var headers = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 8, 0, 4) };
+        var headers = new Grid { ColumnSpacing = 12, MinHeight = 32 };
         foreach (var width in new[] { 1.5, 1.1, 0.65, 0.8, 0.75 })
             headers.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(width, GridUnitType.Star)));
         string[] labels = ["Course", "Instructor", "Enrolled", "Attendance", "Marks"];
@@ -493,23 +468,25 @@ internal sealed class MainWindow : Window
             Grid.SetColumn(text, i);
         }
         table.Children.Add(headers);
+        table.Children.Add(Ui.Hairline());
 
         if (offerings.Count == 0)
         {
-            var empty = Ui.Vertical(12);
-            empty.Children.Add(Ui.Text("No course offerings to show", 14, Ui.Ink, FontWeight.Medium));
+            var empty = Ui.Vertical(8);
+            empty.Margin = new Thickness(4, 12, 4, 4);
+            empty.Children.Add(Ui.Text("No course offerings to show", 13, Ui.Ink, FontWeight.SemiBold));
             empty.Children.Add(Ui.MutedText("Create a term, course, and course offering to start tracking enrollment and marks.", 12));
             var create = Ui.Button("Create course offering");
             create.HorizontalAlignment = HorizontalAlignment.Left;
             create.Click += (_, _) => Navigate("offerings");
             empty.Children.Add(create);
-            table.Children.Add(Ui.Card(empty, new Thickness(15)));
+            table.Children.Add(empty);
         }
         else
         {
             foreach (var offering in offerings)
             {
-                var row = new Grid { ColumnSpacing = 12, MinHeight = 49, Margin = new Thickness(0, 2) };
+                var row = new Grid { ColumnSpacing = 12, MinHeight = 48 };
                 foreach (var width in new[] { 1.5, 1.1, 0.65, 0.8, 0.75 })
                     row.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(width, GridUnitType.Star)));
                 AddTableCell(row, 0, offering.CourseCode, 12, bold: true);
@@ -521,17 +498,17 @@ internal sealed class MainWindow : Window
                 table.Children.Add(Ui.Hairline());
             }
         }
-        body.Children.Add(table);
+        body.Children.Add(Ui.Table(table));
         var footer = Ui.Button("View course offerings");
         footer.HorizontalAlignment = HorizontalAlignment.Left;
         footer.Click += (_, _) => Navigate("offerings");
         body.Children.Add(footer);
-        return Ui.Card(body, new Thickness(18, 16));
+        return Ui.Card(body);
     }
 
     private Control BuildAttentionCard(IReadOnlyList<DashboardOffering> offerings)
     {
-        var body = Ui.Vertical(14);
+        var body = Ui.Vertical(6);
         body.Children.Add(Ui.SectionTitle("Academic records"));
         body.Children.Add(Ui.MutedText("Complete the next step for your term.", 12));
         var withoutFaculty = offerings.Count(x => x.FacultyName == "Unassigned");
@@ -541,31 +518,33 @@ internal sealed class MainWindow : Window
             ("Unassigned instructors", withoutFaculty, "offerings"),
             ("Courses with marks to enter", withoutMarks, "exams")
         };
+        var counts = Ui.Vertical(0);
         foreach (var (label, count, route) in items)
         {
-            var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
-            var labelButton = new Button
-            {
-                Content = label,
-                MinHeight = 40,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(0),
-                Foreground = Ui.Ink,
-                FontFamily = Ui.BodyFont,
-                FontSize = 12
-            };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
+            var labelButton = Ui.Button(label);
+            labelButton.Classes.Add("quiet");
+            labelButton.BorderThickness = new Thickness(0);
+            labelButton.MinHeight = 36;
+            labelButton.Padding = new Thickness(4, 6);
+            labelButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+            labelButton.HorizontalContentAlignment = HorizontalAlignment.Left;
+            labelButton.Content = Ui.Text(label);
+            AutomationProperties.SetName(labelButton, label);
             labelButton.Click += (_, _) => Navigate(route);
             row.Children.Add(labelButton);
             var countText = Ui.Figure(count.ToString(CultureInfo.InvariantCulture), 13, true);
             row.Children.Add(countText);
             Grid.SetColumn(countText, 1);
-            body.Children.Add(row);
-            body.Children.Add(Ui.Hairline());
+            if (counts.Children.Count > 0)
+                counts.Children.Add(Ui.Hairline());
+            counts.Children.Add(row);
         }
+        body.Children.Add(Ui.Well(counts, new Thickness(10, 4)));
 
-        body.Children.Add(Ui.SectionTitle("Quick actions"));
+        var quickActions = Ui.SectionTitle("Quick actions");
+        quickActions.Margin = new Thickness(0, 4, 0, 0);
+        body.Children.Add(quickActions);
         foreach (var (label, route) in new[]
                  {
                      ("Enroll a student in a course", "enrollment"),
@@ -575,11 +554,13 @@ internal sealed class MainWindow : Window
                  })
         {
             var action = Ui.Button(label);
+            action.MinHeight = 36;
+            action.Padding = new Thickness(12, 6);
             action.HorizontalAlignment = HorizontalAlignment.Stretch;
             action.Click += (_, _) => Navigate(route);
             body.Children.Add(action);
         }
-        return Ui.Card(body, new Thickness(18, 16));
+        return Ui.Card(body, new Thickness(20, 16));
     }
 
     private void AddTableCell(Grid grid, int column, string value, double fontSize = 13, bool bold = false, bool numeric = false)
@@ -590,7 +571,8 @@ internal sealed class MainWindow : Window
         if (numeric)
             text.HorizontalAlignment = HorizontalAlignment.Right;
         text.TextTrimming = TextTrimming.CharacterEllipsis;
-        text.MaxWidth = column == 0 ? double.PositiveInfinity : 180;
+        text.TextWrapping = TextWrapping.NoWrap;
+        ToolTip.SetTip(text, value);
         grid.Children.Add(text);
         Grid.SetColumn(text, column);
     }
@@ -600,11 +582,11 @@ internal sealed class MainWindow : Window
         var create = Ui.Button($"Add {definition.Label.TrimEnd('s').ToLowerInvariant()}", primary: true);
         create.Click += async (_, _) => await OpenEntityEditor(definition);
         var body = Ui.Vertical(16);
-        var search = Ui.Input($"Search {definition.Label.ToLowerInvariant()}");
+        var search = Ui.SearchInput($"Search {definition.Label.ToLowerInvariant()}");
         var archive = Ui.Select(
             [new Choice("Active records", "Active records"), new Choice("Archived", "Archived"), new Choice("All records", "All records")],
             selectedId: _archiveMode);
-        archive.MinWidth = 140;
+        archive.Width = 158;
         var hasDepartmentFilter = definition.Id is "faculty" or "programs" or "courses" or "offerings";
         var departmentFilter = hasDepartmentFilter
             ? Ui.Select([new Choice("", "All departments"), .. _database.GetChoices("SELECT Id,Code || ' · ' || Name FROM Department WHERE IsArchived=0 ORDER BY Code")])
@@ -613,36 +595,19 @@ internal sealed class MainWindow : Window
             ? Ui.Select([new Choice("", "All terms"), .. _database.GetChoices("SELECT Id,Name FROM Term WHERE IsArchived=0 ORDER BY StartDate DESC")])
             : null;
         if (departmentFilter is not null)
-            departmentFilter.MinWidth = 170;
+            departmentFilter.Width = 176;
         if (termFilter is not null)
-            termFilter.MinWidth = 160;
+            termFilter.Width = 164;
         var searchButton = Ui.Button("Search");
-        var controls = new Grid { ColumnSpacing = 10 };
-        controls.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-        controls.Children.Add(search);
-        Grid.SetColumn(search, 0);
-        var nextColumn = 1;
+        var filters = new List<Control>();
         if (departmentFilter is not null)
-        {
-            controls.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-            controls.Children.Add(departmentFilter);
-            Grid.SetColumn(departmentFilter, nextColumn++);
-        }
+            filters.Add(departmentFilter);
         if (termFilter is not null)
-        {
-            controls.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-            controls.Children.Add(termFilter);
-            Grid.SetColumn(termFilter, nextColumn++);
-        }
-        controls.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-        controls.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-        controls.Children.Add(archive);
-        Grid.SetColumn(archive, nextColumn++);
-        controls.Children.Add(searchButton);
-        Grid.SetColumn(searchButton, nextColumn);
-        body.Children.Add(controls);
+            filters.Add(termFilter);
+        filters.Add(archive);
+        body.Children.Add(Ui.FilterBar(search, searchButton, filters.ToArray()));
 
-        var rowsHost = new StackPanel { Spacing = 0 };
+        var rowsHost = Ui.Vertical(8);
         void LoadRows()
         {
             _archiveMode = Ui.SelectedId(archive) is { Length: > 0 } id ? id : "Active records";
@@ -660,18 +625,19 @@ internal sealed class MainWindow : Window
                 add.HorizontalAlignment = HorizontalAlignment.Left;
                 add.Click += async (_, _) => await OpenEntityEditor(definition);
                 empty.Children.Add(add);
-                rowsHost.Children.Add(Ui.Card(empty, new Thickness(18)));
+                rowsHost.Children.Add(Ui.Well(empty));
                 return;
             }
 
             var table = new StackPanel { Spacing = 0 };
             table.Children.Add(BuildRecordHeader(definition.Columns));
+            table.Children.Add(Ui.Hairline());
             foreach (var record in rows)
             {
                 table.Children.Add(BuildEntityRow(definition, record));
                 table.Children.Add(Ui.Hairline());
             }
-            rowsHost.Children.Add(Ui.Card(Ui.TableScroll(new Border { Child = table, MinWidth = 700 }), new Thickness(16, 8)));
+            rowsHost.Children.Add(Ui.Table(table, 700));
         }
 
         searchButton.Click += (_, _) => LoadRows();
@@ -685,18 +651,25 @@ internal sealed class MainWindow : Window
             if (args.Key == Key.Enter)
                 LoadRows();
         };
-        body.Children.Add(rowsHost);
+        body.Children.Add(Ui.Card(rowsHost, new Thickness(16)));
         LoadRows();
         return PageFrame(definition.Label, $"Search, review, and manage university {definition.Label.ToLowerInvariant()}.", create, body);
     }
 
-    private Grid BuildRecordHeader(IReadOnlyList<RecordColumn> columns, bool includeActions = true)
+    private static Grid RecordGrid(int count, double? actionsWidth = null)
     {
-        var grid = new Grid { ColumnSpacing = 12, MinHeight = 38, Margin = new Thickness(0, 0, 0, 4) };
-        foreach (var _ in columns)
+        var grid = new Grid { ColumnSpacing = 12 };
+        for (var i = 0; i < count; i++)
             grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-        if (includeActions)
-            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(228)));
+        if (actionsWidth is not null)
+            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(actionsWidth.Value)));
+        return grid;
+    }
+
+    private Grid BuildRecordHeader(IReadOnlyList<RecordColumn> columns, double? actionsWidth = 228)
+    {
+        var grid = RecordGrid(columns.Count, actionsWidth);
+        grid.MinHeight = 36;
         for (var index = 0; index < columns.Count; index++)
         {
             var header = Ui.MutedText(columns[index].Label, 11);
@@ -705,9 +678,10 @@ internal sealed class MainWindow : Window
             grid.Children.Add(header);
             Grid.SetColumn(header, index);
         }
-        if (includeActions)
+        if (actionsWidth is not null)
         {
             var actions = Ui.MutedText("Actions", 11);
+            actions.HorizontalAlignment = HorizontalAlignment.Right;
             Grid.SetColumn(actions, columns.Count);
             grid.Children.Add(actions);
         }
@@ -716,21 +690,13 @@ internal sealed class MainWindow : Window
 
     private Control BuildEntityRow(EntityDefinition definition, EntityRecord record)
     {
-        var row = new Grid { ColumnSpacing = 12, MinHeight = 49 };
-        foreach (var _ in definition.Columns)
-            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-        row.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(228)));
+        var row = RecordGrid(definition.Columns.Count, 228);
+        row.MinHeight = 48;
         for (var index = 0; index < definition.Columns.Count; index++)
         {
             var column = definition.Columns[index];
             var value = record.Values.GetValueOrDefault(column.Name, "—");
-            var text = column.Numeric ? Ui.Figure(value, 12) : Ui.Text(value, 12);
-            text.TextTrimming = TextTrimming.CharacterEllipsis;
-            text.MaxWidth = 240;
-            if (column.Numeric)
-                text.HorizontalAlignment = HorizontalAlignment.Right;
-            row.Children.Add(text);
-            Grid.SetColumn(text, index);
+            AddTableCell(row, index, value, numeric: column.Numeric);
         }
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
@@ -806,7 +772,7 @@ internal sealed class MainWindow : Window
         var secondRow = Ui.Row(
             (Ui.Field("Program", programs), 1),
             (Ui.Field("Course offering", offerings, "The course must belong to the selected term and program department."), 1));
-        var error = Ui.Text(string.Empty, 13, Ui.Danger);
+        var error = Ui.Feedback(Ui.Danger);
         var add = Ui.Button("Enroll student", primary: true);
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Click += (_, _) =>
@@ -815,7 +781,7 @@ internal sealed class MainWindow : Window
             {
                 _database.EnrollStudent(RequiredId(students, "student"), RequiredId(terms, "term"),
                     RequiredId(programs, "program"), RequiredId(offerings, "course offering"));
-                error.Foreground = Ui.Accent;
+                error.Foreground = Ui.SuccessInk;
                 error.Text = "The student has been enrolled in the course.";
                 RenderCurrentPage();
             }
@@ -831,11 +797,11 @@ internal sealed class MainWindow : Window
         form.Children.Add(secondRow);
         form.Children.Add(error);
         form.Children.Add(add);
-        body.Children.Add(Ui.Card(form, new Thickness(18, 16)));
+        body.Children.Add(Ui.Card(form));
 
-        var search = Ui.Input("Search student, course, or term");
+        var search = Ui.SearchInput("Search student, course, or term");
         var searchButton = Ui.Button("Search");
-        var list = new StackPanel { Spacing = 0 };
+        var list = Ui.Vertical(8);
         void LoadRows()
         {
             var rows = _database.ListEnrollments(search.Text ?? string.Empty);
@@ -848,18 +814,19 @@ internal sealed class MainWindow : Window
             }
             var columns = new[] { "Student ID", "Student", "Program", "Term", "Course", "Instructor", "Enrolled" };
             var table = new StackPanel();
-            table.Children.Add(BuildRecordHeader(columns.Select(x => new RecordColumn(x, x)).ToArray(), includeActions: false));
+            table.Children.Add(BuildRecordHeader(columns.Select(x => new RecordColumn(x, x)).ToArray(), actionsWidth: null));
+            table.Children.Add(Ui.Hairline());
             foreach (var row in rows)
             {
                 table.Children.Add(BuildLedgerRow(row.Values, columns.Length));
                 table.Children.Add(Ui.Hairline());
             }
-            list.Children.Add(Ui.Card(Ui.TableScroll(new Border { Child = table, MinWidth = 900 }), new Thickness(14, 8)));
+            list.Children.Add(Ui.Table(table, 900));
         }
         searchButton.Click += (_, _) => LoadRows();
         search.KeyDown += (_, args) => { if (args.Key == Key.Enter) LoadRows(); };
-        body.Children.Add(Ui.Row((search, 1), (searchButton, 0.15)));
-        body.Children.Add(list);
+        body.Children.Add(Ui.FilterBar(search, searchButton));
+        body.Children.Add(Ui.Card(list, new Thickness(16)));
         LoadRows();
         return PageFrame("Enrollment", "Assign students to programs and course offerings for each academic term.", null, body);
     }
@@ -877,7 +844,7 @@ internal sealed class MainWindow : Window
         var date = Ui.Input("YYYY-MM-DD", Ui.CurrentDate);
         var roster = new StackPanel { Spacing = 0 };
         var summary = new StackPanel { Spacing = 8 };
-        var feedback = Ui.Text(string.Empty, 13, Ui.Accent);
+        var feedback = Ui.Feedback(Ui.SuccessInk);
         var body = Ui.Vertical(16);
         var statusOptions = new[]
         {
@@ -941,7 +908,7 @@ internal sealed class MainWindow : Window
                     {
                         var records = entries.ToDictionary(x => x.Student.StudentId, x => Ui.SelectedId(x.Status));
                         _database.SaveAttendance(_attendanceOfferingId, date.Text ?? string.Empty, records);
-                        feedback.Foreground = Ui.Accent;
+                        feedback.Foreground = Ui.SuccessInk;
                         feedback.Text = "Attendance saved for this date.";
                         RenderAttendanceSummary(summary);
                     }
@@ -962,14 +929,23 @@ internal sealed class MainWindow : Window
 
         var load = Ui.Button("Load roster");
         load.Click += (_, _) => LoadRoster();
-        var controls = Ui.Row((Ui.Field("Course offering", offerings), 1.4), (Ui.Field("Attendance date", date, "Use YYYY-MM-DD."), 0.7), (load, 0.4));
+        var controls = new Grid { ColumnDefinitions = new ColumnDefinitions("2*,*,Auto"), ColumnSpacing = 12 };
+        var offeringField = Ui.Field("Course offering", offerings);
+        var dateField = Ui.Field("Attendance date", date, "Use YYYY-MM-DD.");
+        Grid.SetColumn(dateField, 1);
+        Grid.SetColumn(load, 2);
+        load.VerticalAlignment = VerticalAlignment.Top;
+        load.Margin = new Thickness(0, 24, 0, 0);
+        controls.Children.Add(offeringField);
+        controls.Children.Add(dateField);
+        controls.Children.Add(load);
         var card = Ui.Vertical(12);
         card.Children.Add(controls);
         card.Children.Add(Ui.MutedText("Present and late count as attended. Excused and unrecorded entries are excluded from attendance rates.", 12));
         card.Children.Add(feedback);
-        card.Children.Add(roster);
-        body.Children.Add(Ui.Card(card, new Thickness(18, 16)));
-        body.Children.Add(Ui.Card(summary, new Thickness(18, 16)));
+        card.Children.Add(Ui.Well(roster, new Thickness(12, 8)));
+        body.Children.Add(Ui.Card(card));
+        body.Children.Add(Ui.Card(summary));
         LoadRoster();
         return PageFrame("Attendance", "Mark each enrolled student once per course and date.", null, body);
     }
@@ -981,18 +957,22 @@ internal sealed class MainWindow : Window
         host.Children.Add(Ui.SectionTitle("Attendance totals"));
         host.Children.Add(Ui.MutedText("The rate uses present, late, and absent records. Excused and unrecorded days are excluded.", 12));
         var labels = new[] { "Student ID", "Student", "Present", "Late", "Absent", "Excused", "Attendance rate" };
-        var columns = labels.Select(label => new RecordColumn(label, label)).ToArray();
-        host.Children.Add(BuildRecordHeader(columns, includeActions: false));
+        var columns = labels.Select((label, index) => new RecordColumn(label, label, index >= 2)).ToArray();
+        var table = Ui.Vertical(0);
+        table.Children.Add(BuildRecordHeader(columns, actionsWidth: null));
+        table.Children.Add(Ui.Hairline());
+        var numericColumns = new HashSet<int> { 2, 3, 4, 5, 6 };
         foreach (var item in summary)
         {
-            host.Children.Add(BuildLedgerRow([item.StudentNumber, item.StudentName,
+            table.Children.Add(BuildLedgerRow([item.StudentNumber, item.StudentName,
                 item.Present.ToString(CultureInfo.InvariantCulture), item.Late.ToString(CultureInfo.InvariantCulture),
                 item.Absent.ToString(CultureInfo.InvariantCulture), item.Excused.ToString(CultureInfo.InvariantCulture), item.Rate],
-                labels.Length, numericColumns: new HashSet<int> { 2, 3, 4, 5, 6 }));
-            host.Children.Add(Ui.Hairline());
+                labels.Length, numericColumns: numericColumns));
+            table.Children.Add(Ui.Hairline());
         }
         if (summary.Count == 0)
-            host.Children.Add(Ui.MutedText("Attendance totals will appear once students are enrolled.", 12));
+            table.Children.Add(Ui.MutedText("Attendance totals will appear once students are enrolled.", 12));
+        host.Children.Add(Ui.Table(table, 650));
     }
 
     private Control BuildExamsPage()
@@ -1010,8 +990,8 @@ internal sealed class MainWindow : Window
         };
 
         var body = Ui.Vertical(16);
-        body.Children.Add(Ui.Field("Course offering", offerings));
-        var error = Ui.Text(string.Empty, 13, Ui.Danger);
+        body.Children.Add(Ui.Card(Ui.Field("Course offering", offerings), new Thickness(16)));
+        var error = Ui.Feedback(Ui.Danger);
         var examName = Ui.Input("For example, Midterm examination");
         var examDate = Ui.Input("YYYY-MM-DD", Ui.CurrentDate);
         var examMaximum = Ui.Input("100");
@@ -1042,7 +1022,7 @@ internal sealed class MainWindow : Window
         examForm.Children.Add(examFields);
         examForm.Children.Add(error);
         examForm.Children.Add(addExam);
-        body.Children.Add(Ui.Card(examForm, new Thickness(18, 16)));
+        body.Children.Add(Ui.Card(examForm));
 
         IReadOnlyList<ExamEntry> exams = _examOfferingId == 0 ? Array.Empty<ExamEntry>() : _database.GetExams(_examOfferingId);
         var examChoices = exams.Select(x => new Choice(x.Id.ToString(CultureInfo.InvariantCulture), $"{x.Name} · max {x.MaximumMark:0.##}")).ToArray();
@@ -1050,7 +1030,7 @@ internal sealed class MainWindow : Window
         IReadOnlyList<Choice> enrolled = _examOfferingId == 0 ? Array.Empty<Choice>() : _database.GetEnrolledStudents(_examOfferingId);
         var studentPicker = Ui.Select(enrolled);
         var markInput = Ui.Input("0");
-        var markError = Ui.Text(string.Empty, 13, Ui.Danger);
+        var markError = Ui.Feedback(Ui.Danger);
         var saveMark = Ui.Button("Save mark");
         saveMark.Click += (_, _) =>
         {
@@ -1060,7 +1040,7 @@ internal sealed class MainWindow : Window
                     throw new InvalidOperationException("Create an exam before entering marks.");
                 var studentId = RequiredId(studentPicker, "student");
                 _database.SaveMark(examId, studentId, ParseDecimal(markInput.Text, "Mark"));
-                markError.Foreground = Ui.Accent;
+                markError.Foreground = Ui.SuccessInk;
                 markError.Text = "Mark saved. Results update automatically.";
                 RenderCurrentPage();
             }
@@ -1076,14 +1056,13 @@ internal sealed class MainWindow : Window
         markForm.Children.Add(Ui.Row((Ui.Field("Exam", examPicker), 1.2), (Ui.Field("Student", studentPicker), 1.3), (Ui.Field("Mark", markInput), 0.45)));
         markForm.Children.Add(markError);
         markForm.Children.Add(saveMark);
-        body.Children.Add(Ui.Card(markForm, new Thickness(18, 16)));
+        body.Children.Add(Ui.Card(markForm));
 
         var examList = new StackPanel { Spacing = 0 };
-        examList.Children.Add(Ui.SectionTitle("Exams"));
         foreach (var exam in exams)
         {
             var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(new GridLength(142)) }, ColumnSpacing = 8, MinHeight = 48 };
-            row.Children.Add(Ui.Text(exam.Name, 13, Ui.Ink, FontWeight.Medium));
+            AddTableCell(row, 0, exam.Name, bold: true);
             var date = Ui.MutedText(exam.ExamDate, 12);
             Grid.SetColumn(date, 1);
             row.Children.Add(date);
@@ -1107,29 +1086,42 @@ internal sealed class MainWindow : Window
         }
         if (exams.Count == 0)
             examList.Children.Add(Ui.MutedText("No exams have been added for this offering.", 12));
-        body.Children.Add(Ui.Card(examList, new Thickness(18, 16)));
+        body.Children.Add(Ui.Card(new StackPanel
+        {
+            Spacing = 8,
+            Children = { Ui.SectionTitle("Exams"), Ui.Table(examList) }
+        }));
 
         IReadOnlyList<ResultEntry> results = _examOfferingId == 0 ? Array.Empty<ResultEntry>() : _database.GetResults(_examOfferingId);
         var resultRows = new StackPanel { Spacing = 0 };
-        resultRows.Children.Add(Ui.SectionTitle("Results"));
-        resultRows.Children.Add(Ui.MutedText("A grade is published when every exam has a mark.", 12));
         var tableHead = BuildRecordHeader(
         [
             new RecordColumn("StudentNumber", "Student ID"), new RecordColumn("StudentName", "Student"),
             new RecordColumn("MarkSummary", "Exam marks"), new RecordColumn("Percentage", "Result", true),
             new RecordColumn("Grade", "Grade", true)
-        ], includeActions: false);
+        ], actionsWidth: null);
         resultRows.Children.Add(tableHead);
+        resultRows.Children.Add(Ui.Hairline());
+        var numericColumns = new HashSet<int> { 3, 4 };
         foreach (var result in results)
         {
             var row = BuildLedgerRow([result.StudentNumber, result.StudentName, result.MarkSummary,
-                result.Percentage, result.Grade], 5, numericColumns: new HashSet<int> { 3, 4 });
+                result.Percentage, result.Grade], 5, numericColumns: numericColumns);
             resultRows.Children.Add(row);
             resultRows.Children.Add(Ui.Hairline());
         }
         if (results.Count == 0)
             resultRows.Children.Add(Ui.MutedText("Results appear after students are enrolled in a course offering.", 12));
-        body.Children.Add(Ui.Card(Ui.TableScroll(new Border { Child = resultRows, MinWidth = 700 }), new Thickness(16, 12)));
+        body.Children.Add(Ui.Card(new StackPanel
+        {
+            Spacing = 8,
+            Children =
+            {
+                Ui.SectionTitle("Results"),
+                Ui.MutedText("A grade is published when every exam has a mark.", 12),
+                Ui.Table(resultRows, 700)
+            }
+        }));
 
         return PageFrame("Exams & results", "Create exams, enter marks, and review calculated grades.", null, body);
     }
@@ -1164,7 +1156,7 @@ internal sealed class MainWindow : Window
         var amount = Ui.Input("0.00");
         var dueDate = Ui.Input("YYYY-MM-DD", Ui.CurrentDate);
         var description = Ui.Input("For example, Spring 2027 tuition");
-        var error = Ui.Text(string.Empty, 13, Ui.Danger);
+        var error = Ui.Feedback(Ui.Danger);
         var add = Ui.Button("Add tuition charge", primary: true);
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Click += (_, _) =>
@@ -1187,11 +1179,11 @@ internal sealed class MainWindow : Window
             (Ui.Field("Due date", dueDate, "Use YYYY-MM-DD."), 0.75), (Ui.Field("Description", description), 1.5)));
         form.Children.Add(error);
         form.Children.Add(add);
-        body.Children.Add(Ui.Card(form, new Thickness(18, 16)));
+        body.Children.Add(Ui.Card(form));
 
-        var search = Ui.Input("Search student or term");
+        var search = Ui.SearchInput("Search student or term");
         var find = Ui.Button("Search");
-        var rowsHost = new StackPanel { Spacing = 0 };
+        var rowsHost = Ui.Vertical(8);
         void LoadRows()
         {
             var rows = _database.ListTuition(search.Text ?? string.Empty);
@@ -1207,8 +1199,8 @@ internal sealed class MainWindow : Window
         }
         find.Click += (_, _) => LoadRows();
         search.KeyDown += (_, args) => { if (args.Key == Key.Enter) LoadRows(); };
-        body.Children.Add(Ui.Row((search, 1), (find, 0.15)));
-        body.Children.Add(rowsHost);
+        body.Children.Add(Ui.FilterBar(search, find));
+        body.Children.Add(Ui.Card(rowsHost, new Thickness(16)));
         LoadRows();
         return PageFrame("Student fees", $"Record tuition charges and payments in {_database.Currency}.", null, body);
     }
@@ -1219,7 +1211,7 @@ internal sealed class MainWindow : Window
         var faculty = Ui.Select(_database.GetChoices("SELECT Id,FacultyNumber || ' · ' || FirstName || ' ' || LastName FROM Faculty WHERE IsArchived=0 ORDER BY LastName,FirstName"));
         var month = Ui.Input("YYYY-MM", DateTime.Today.ToString("yyyy-MM", CultureInfo.InvariantCulture));
         var amount = Ui.Input("0.00");
-        var error = Ui.Text(string.Empty, 13, Ui.Danger);
+        var error = Ui.Feedback(Ui.Danger);
         var add = Ui.Button("Add salary due", primary: true);
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Click += (_, _) =>
@@ -1242,11 +1234,11 @@ internal sealed class MainWindow : Window
             (Ui.Field($"Amount ({_database.Currency})", amount), 0.7)));
         form.Children.Add(error);
         form.Children.Add(add);
-        body.Children.Add(Ui.Card(form, new Thickness(18, 16)));
+        body.Children.Add(Ui.Card(form));
 
-        var search = Ui.Input("Search faculty member or month");
+        var search = Ui.SearchInput("Search faculty member or month");
         var find = Ui.Button("Search");
-        var rowsHost = new StackPanel { Spacing = 0 };
+        var rowsHost = Ui.Vertical(8);
         void LoadRows()
         {
             var rows = _database.ListSalaries(search.Text ?? string.Empty);
@@ -1262,8 +1254,8 @@ internal sealed class MainWindow : Window
         }
         find.Click += (_, _) => LoadRows();
         search.KeyDown += (_, args) => { if (args.Key == Key.Enter) LoadRows(); };
-        body.Children.Add(Ui.Row((search, 1), (find, 0.15)));
-        body.Children.Add(rowsHost);
+        body.Children.Add(Ui.FilterBar(search, find));
+        body.Children.Add(Ui.Card(rowsHost, new Thickness(16)));
         LoadRows();
         return PageFrame("Faculty salaries", $"Record salary payments and outstanding amounts in {_database.Currency}.", null, body);
     }
@@ -1272,14 +1264,17 @@ internal sealed class MainWindow : Window
     {
         var table = new StackPanel { Spacing = 0 };
         var firstAmount = source == "tuition" ? 5 : 3;
-        table.Children.Add(BuildRecordHeader(labels.Select((label, index) => new RecordColumn(label, label, index >= firstAmount)).ToArray()));
+        const double actionsWidth = 190;
+        var numericColumns = Enumerable.Range(firstAmount, labels.Count - firstAmount).ToHashSet();
+        var columns = labels.Select((label, index) => new RecordColumn(label, label, numericColumns.Contains(index))).ToArray();
+        table.Children.Add(BuildRecordHeader(columns, actionsWidth));
+        table.Children.Add(Ui.Hairline());
         foreach (var row in rows)
         {
-            var values = row.Values.Select((value, index) => source == "tuition" && index >= 5 || source == "salary" && index >= 3
+            var values = row.Values.Select((value, index) => numericColumns.Contains(index)
                 ? _database.Currency + " " + value
                 : value).ToArray();
-            var grid = BuildLedgerRow(values, labels.Count, actionsWidth: new GridLength(190),
-                numericColumns: Enumerable.Range(firstAmount, labels.Count - firstAmount).ToHashSet());
+            var grid = BuildLedgerRow(values, labels.Count, actionsWidth, numericColumns);
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Right };
             var history = Ui.Button("History");
             history.MinWidth = 76;
@@ -1295,27 +1290,17 @@ internal sealed class MainWindow : Window
             table.Children.Add(grid);
             table.Children.Add(Ui.Hairline());
         }
-        return Ui.Card(Ui.TableScroll(new Border { Child = table, MinWidth = 900 }), new Thickness(14, 8));
+        return Ui.Table(table, 900);
     }
 
-    private Grid BuildLedgerRow(IReadOnlyList<string> values, int columnCount, GridLength? actionsWidth = null, IReadOnlySet<int>? numericColumns = null)
+    private Grid BuildLedgerRow(IReadOnlyList<string> values, int columnCount, double? actionsWidth = null, IReadOnlySet<int>? numericColumns = null)
     {
-        var row = new Grid { ColumnSpacing = 10, MinHeight = 48 };
-        for (var i = 0; i < columnCount; i++)
-            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-        if (actionsWidth is not null)
-            row.ColumnDefinitions.Add(new ColumnDefinition(actionsWidth.Value));
+        var row = RecordGrid(columnCount, actionsWidth);
+        row.MinHeight = 48;
         for (var index = 0; index < columnCount; index++)
         {
             var value = index < values.Count ? values[index] : "—";
-            var numeric = numericColumns?.Contains(index) ?? (value.Contains('.') && value.Any(char.IsDigit) && index > 0);
-            var text = numeric ? Ui.Figure(value, 11) : Ui.Text(value, 11);
-            text.TextTrimming = TextTrimming.CharacterEllipsis;
-            text.MaxWidth = 220;
-            row.Children.Add(text);
-            Grid.SetColumn(text, index);
-            if (numeric)
-                text.HorizontalAlignment = HorizontalAlignment.Right;
+            AddTableCell(row, index, value, numeric: numericColumns?.Contains(index) == true);
         }
         return row;
     }
@@ -1358,11 +1343,11 @@ internal sealed class MainWindow : Window
             await window.ShowDialog(this);
         };
         account.Children.Add(password);
-        body.Children.Add(Ui.Card(account, new Thickness(18, 16)));
+        body.Children.Add(Ui.Card(account));
 
         var currency = Ui.Input("PKR", _database.Currency);
         currency.MaxLength = 3;
-        var currencyStatus = Ui.Text(string.Empty, 13, Ui.Accent);
+        var currencyStatus = Ui.Feedback(Ui.SuccessInk);
         var saveCurrency = Ui.Button("Save currency code", primary: true);
         saveCurrency.HorizontalAlignment = HorizontalAlignment.Left;
         saveCurrency.Click += (_, _) =>
@@ -1370,7 +1355,7 @@ internal sealed class MainWindow : Window
             try
             {
                 _database.ChangeCurrency(currency.Text ?? string.Empty);
-                currencyStatus.Foreground = Ui.Accent;
+                currencyStatus.Foreground = Ui.SuccessInk;
                 currencyStatus.Text = "Currency code saved.";
                 RenderCurrentPage();
             }
@@ -1386,7 +1371,7 @@ internal sealed class MainWindow : Window
         finance.Children.Add(Ui.Field("Three-letter currency code", currency, "For example, PKR, USD, or GBP."));
         finance.Children.Add(currencyStatus);
         finance.Children.Add(saveCurrency);
-        body.Children.Add(Ui.Card(finance, new Thickness(18, 16)));
+        body.Children.Add(Ui.Card(finance));
 
         var storage = Ui.Vertical(10);
         storage.Children.Add(Ui.SectionTitle("University data"));
@@ -1394,7 +1379,7 @@ internal sealed class MainWindow : Window
         var path = Ui.Input("Database file", _database.DatabasePath);
         path.IsReadOnly = true;
         storage.Children.Add(Ui.Field("Database file", path));
-        body.Children.Add(Ui.Card(storage, new Thickness(18, 16)));
+        body.Children.Add(Ui.Card(storage));
         return PageFrame("Settings", "Manage the local administrator account and university currency.", null, body);
     }
 
@@ -1435,24 +1420,16 @@ internal sealed class MainWindow : Window
             Width = 460,
             SizeToContent = SizeToContent.Height,
             CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = Ui.Sheet,
-            Content = new Border
-            {
-                Padding = new Thickness(24),
-                Child = new StackPanel
-                {
-                    Spacing = 14,
-                    Children =
-                    {
-                        Ui.SectionTitle(title), Ui.MutedText(message, 13),
-                        new Button { Content = "Close", Width = 88, Height = 40, HorizontalAlignment = HorizontalAlignment.Right }
-                    }
-                }
-            }
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        if (window.Content is Border { Child: StackPanel stack } && stack.Children.LastOrDefault() is Button close)
-            close.Click += (_, _) => window.Close();
+        var close = Ui.Button("Close");
+        close.HorizontalAlignment = HorizontalAlignment.Right;
+        close.Click += (_, _) => window.Close();
+        var body = Ui.Vertical();
+        body.Children.Add(Ui.SectionTitle(title));
+        body.Children.Add(Ui.Banner(message, error: true));
+        body.Children.Add(close);
+        Ui.SetDialogContent(window, body);
         await window.ShowDialog(this);
     }
 }
@@ -1478,17 +1455,16 @@ internal sealed class PaymentHistoryWindow : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Ui.Sheet;
 
         var body = Ui.Vertical(12);
         body.Children.Add(Ui.PageTitle("Payment history"));
         body.Children.Add(Ui.MutedText("Voided payments remain visible and do not reduce the balance.", 12));
-        body.Children.Add(Ui.Scroll(_rows));
+        body.Children.Add(Ui.Table(_rows, 590));
         var close = Ui.Button("Close");
         close.HorizontalAlignment = HorizontalAlignment.Right;
         close.Click += (_, _) => Close();
         body.Children.Add(close);
-        Content = new Border { Child = body, Padding = new Thickness(24), Background = Ui.Sheet };
+        Ui.SetDialogContent(this, body);
         Reload();
     }
 
@@ -1510,12 +1486,15 @@ internal sealed class PaymentHistoryWindow : Window
             row.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(1, GridUnitType.Star)));
             row.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(0.8, GridUnitType.Star)));
             row.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(100)));
-            var labels = new[] { "Date", "Amount", "Method", "Reference", "Status" };
-            for (var index = 0; index < labels.Length; index++)
+            for (var index = 0; index < 5; index++)
             {
                 var value = index == 1 ? _database.Currency + " " + payment.Values[index] : payment.Values[index];
-                var text = Ui.Text(value, 12, payment.Values[index] == "Voided" ? Ui.Danger : Ui.Ink);
+                var text = index == 1 ? Ui.Figure(value, 12) : Ui.Text(value, 12, payment.Values[index] == "Voided" ? Ui.Danger : Ui.Ink);
                 text.TextTrimming = TextTrimming.CharacterEllipsis;
+                text.TextWrapping = TextWrapping.NoWrap;
+                if (index == 1)
+                    text.HorizontalAlignment = HorizontalAlignment.Right;
+                ToolTip.SetTip(text, value);
                 row.Children.Add(text);
                 Grid.SetColumn(text, index);
             }
@@ -1553,9 +1532,9 @@ internal sealed class PaymentHistoryWindow : Window
             {
                 Title = "Payment could not be voided",
                 Width = 420,
-                SizeToContent = SizeToContent.Height,
-                Content = new Border { Padding = new Thickness(24), Child = Ui.Banner(EntityEditorWindow.FriendlyError(exception), true) }
+                SizeToContent = SizeToContent.Height
             };
+            Ui.SetDialogContent(message, Ui.Banner(EntityEditorWindow.FriendlyError(exception), true));
             await message.ShowDialog(this);
         }
     }

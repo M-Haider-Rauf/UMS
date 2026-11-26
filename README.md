@@ -45,4 +45,4 @@ Back up the database file while the app is closed. Linked student, course, term,
 
 ## Interface and font credits
 
-The desktop interface uses a locally embedded Noto Sans and Noto Mono font pair so its typography is consistent on Linux and Windows. Their SIL Open Font License notices are in `Assets/Fonts`.
+The desktop interface uses locally embedded Plus Jakarta Sans, with tabular figures for amounts and counts. The SIL Open Font License is in `Assets/Fonts/PlusJakartaSans-OFL.txt`.

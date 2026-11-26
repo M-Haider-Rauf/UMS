@@ -26,7 +26,6 @@ internal sealed class EntityEditorWindow : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Ui.Sheet;
 
         var existing = id is null ? new Dictionary<string, string>() : database.GetEntity(definition, id.Value);
         var body = Ui.Vertical(18);
@@ -48,7 +47,7 @@ internal sealed class EntityEditorWindow : Window
             body.Children.Add(Ui.Field(field.Label + (field.Required ? "" : " (optional)"), input, field.Kind == FieldKind.Date ? "Use YYYY-MM-DD." : field.Hint));
         }
 
-        _error = Ui.Text(string.Empty, 13, Ui.Danger);
+        _error = Ui.Feedback(Ui.Danger);
         var buttonRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = Ui.Button("Cancel");
         cancel.Click += (_, _) => Close();
@@ -59,7 +58,7 @@ internal sealed class EntityEditorWindow : Window
 
         body.Children.Add(_error);
         body.Children.Add(buttonRow);
-        Content = Ui.Scroll(new Border { Child = body, Padding = new Avalonia.Thickness(28), Background = Ui.Sheet });
+        Ui.SetDialogContent(this, body);
     }
 
     private void Save()
@@ -114,63 +113,55 @@ internal sealed class LoginPanel : Border
         _database = database;
         _signedIn = signedIn;
         Background = Ui.Sheet;
-        BorderBrush = Ui.Border;
-        BorderThickness = new Avalonia.Thickness(1);
-        CornerRadius = new Avalonia.CornerRadius(12);
-        Padding = new Avalonia.Thickness(32);
-        MaxWidth = 480;
+        BorderBrush = Ui.CoreStroke;
+        BorderThickness = new Thickness(1);
+        CornerRadius = Ui.TileRadius;
+        BoxShadow = Ui.TileShadow;
+        Padding = new Thickness(20);
+        Margin = new Thickness(16);
+        Width = 456;
         HorizontalAlignment = HorizontalAlignment.Center;
         VerticalAlignment = VerticalAlignment.Center;
 
-        var form = Ui.Vertical(16);
-        var identity = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 13, Margin = new Avalonia.Thickness(0, 0, 0, 6) };
-        identity.Children.Add(new Border
-        {
-            Child = Ui.Text("U", 19, Ui.Accent, FontWeight.SemiBold),
-            Width = 42,
-            Height = 42,
-            BorderBrush = Ui.Border,
-            BorderThickness = new Avalonia.Thickness(1),
-            CornerRadius = new Avalonia.CornerRadius(8),
-            Background = Ui.Sheet,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        identity.Children.Add(new StackPanel
-        {
-            Spacing = 1,
-            Children = { Ui.Text("University", 15, Ui.Ink, FontWeight.SemiBold), Ui.MutedText("Registrar workspace", 12) }
-        });
-        form.Children.Add(identity);
-        form.Children.Add(Ui.PageTitle(isFirstRun ? "Create your account" : "Sign in"));
-        form.Children.Add(Ui.MutedText(isFirstRun ? "Set up the administrator account for this computer." : "Sign in to manage university records.", 13));
+        var form = Ui.Vertical(12);
+        form.Children.Add(Ui.Identity(42));
+        var heading = Ui.Vertical(4);
+        heading.Children.Add(Ui.PageTitle(isFirstRun ? "Create your account" : "Sign in"));
+        heading.Children.Add(Ui.MutedText(isFirstRun ? "Set up the administrator account for this computer." : "Sign in to manage university records."));
+        form.Children.Add(heading);
 
+        var fields = Ui.Vertical(8);
         _username = Ui.Input("Administrator username");
+        _username.Background = Ui.Sheet;
         _username.MaxLength = 64;
-        form.Children.Add(Ui.Field("Username", _username));
+        fields.Children.Add(Ui.Field("Username", _username));
 
         if (isFirstRun)
         {
             _currency = Ui.Input("PKR");
+            _currency.Background = Ui.Sheet;
             _currency.MaxLength = 3;
             _currency.Text = "PKR";
-            form.Children.Add(Ui.Field("Currency code", _currency, "A three-letter code used for all fees and salaries."));
+            fields.Children.Add(Ui.Field("Currency code", _currency, "A three-letter code used for all fees and salaries."));
         }
         else
             _currency = null;
 
         _password = Ui.PasswordInput(isFirstRun ? "At least 10 characters" : "Password");
-        form.Children.Add(Ui.Field("Password", _password));
+        _password.Background = Ui.Sheet;
+        fields.Children.Add(Ui.Field("Password", _password));
 
         if (isFirstRun)
         {
             _confirm = Ui.PasswordInput("Repeat password");
-            form.Children.Add(Ui.Field("Confirm password", _confirm));
+            _confirm.Background = Ui.Sheet;
+            fields.Children.Add(Ui.Field("Confirm password", _confirm));
         }
         else
             _confirm = null;
 
-        _error = Ui.Text(string.Empty, 13, Ui.Danger);
+        form.Children.Add(Ui.Well(fields, new Thickness(12)));
+        _error = Ui.Feedback(Ui.Danger);
         form.Children.Add(_error);
         var submit = Ui.Button(isFirstRun ? "Create account" : "Sign in", primary: true);
         submit.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -227,7 +218,6 @@ internal sealed class PromptWindow : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Ui.Sheet;
 
         var body = Ui.Vertical(14);
         body.Children.Add(Ui.SectionTitle(title));
@@ -241,7 +231,7 @@ internal sealed class PromptWindow : Window
         else
             _input = null;
 
-        _error = Ui.Text(string.Empty, 13, Ui.Danger);
+        _error = Ui.Feedback(Ui.Danger);
         body.Children.Add(_error);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         var cancel = Ui.Button("Cancel");
@@ -251,7 +241,7 @@ internal sealed class PromptWindow : Window
         buttons.Children.Add(cancel);
         buttons.Children.Add(confirm);
         body.Children.Add(buttons);
-        Content = new Border { Child = body, Padding = new Avalonia.Thickness(24), Background = Ui.Sheet };
+        Ui.SetDialogContent(this, body);
     }
 
     private void Confirm()
@@ -283,11 +273,12 @@ internal sealed class PaymentWindow : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Ui.Sheet;
 
         var body = Ui.Vertical(14);
         body.Children.Add(Ui.PageTitle(title));
-        body.Children.Add(Ui.Banner($"Outstanding balance  {currency} {balance}"));
+        var outstanding = Ui.Figure($"Outstanding balance  {currency} {balance}", color: Ui.Muted);
+        outstanding.TextWrapping = TextWrapping.Wrap;
+        body.Children.Add(Ui.Well(outstanding, new Thickness(14, 12)));
         _amount = Ui.Input("0.00");
         _amount.MaxLength = 18;
         body.Children.Add(Ui.Field("Payment amount", _amount, "Use the amount as displayed in your selected currency."));
@@ -299,7 +290,7 @@ internal sealed class PaymentWindow : Window
         _reference = Ui.Input("Receipt or transaction number (optional)");
         _reference.MaxLength = 100;
         body.Children.Add(Ui.Field("Reference (optional)", _reference));
-        _error = Ui.Text(string.Empty, 13, Ui.Danger);
+        _error = Ui.Feedback(Ui.Danger);
         body.Children.Add(_error);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         var cancel = Ui.Button("Cancel");
@@ -309,7 +300,7 @@ internal sealed class PaymentWindow : Window
         actions.Children.Add(cancel);
         actions.Children.Add(save);
         body.Children.Add(actions);
-        Content = new Border { Child = body, Padding = new Avalonia.Thickness(24), Background = Ui.Sheet };
+        Ui.SetDialogContent(this, body);
     }
 
     private void Save()
@@ -350,12 +341,11 @@ internal sealed class ExamEditorWindow : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Ui.Sheet;
         _name = Ui.Input("Exam name", exam.Name);
         _name.MaxLength = 100;
         _date = Ui.Input("YYYY-MM-DD", exam.ExamDate);
         _maximum = Ui.Input("100", exam.MaximumMark.ToString(CultureInfo.InvariantCulture));
-        _error = Ui.Text(string.Empty, 13, Ui.Danger);
+        _error = Ui.Feedback(Ui.Danger);
         var body = Ui.Vertical(14);
         body.Children.Add(Ui.PageTitle("Edit exam"));
         body.Children.Add(Ui.Field("Exam name", _name));
@@ -370,7 +360,7 @@ internal sealed class ExamEditorWindow : Window
         actions.Children.Add(cancel);
         actions.Children.Add(save);
         body.Children.Add(actions);
-        Content = new Border { Child = body, Padding = new Thickness(24), Background = Ui.Sheet };
+        Ui.SetDialogContent(this, body);
     }
 
     private void Save()
@@ -409,7 +399,6 @@ internal sealed class PasswordChangeWindow : Window
         SizeToContent = SizeToContent.Height;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = Ui.Sheet;
 
         var body = Ui.Vertical(14);
         body.Children.Add(Ui.PageTitle("Change password"));
@@ -419,7 +408,7 @@ internal sealed class PasswordChangeWindow : Window
         body.Children.Add(Ui.Field("Current password", _current));
         body.Children.Add(Ui.Field("New password", _next));
         body.Children.Add(Ui.Field("Confirm new password", _confirm));
-        _error = Ui.Text(string.Empty, 13, Ui.Danger);
+        _error = Ui.Feedback(Ui.Danger);
         body.Children.Add(_error);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         var cancel = Ui.Button("Cancel");
@@ -429,7 +418,7 @@ internal sealed class PasswordChangeWindow : Window
         actions.Children.Add(cancel);
         actions.Children.Add(save);
         body.Children.Add(actions);
-        Content = new Border { Child = body, Padding = new Avalonia.Thickness(24), Background = Ui.Sheet };
+        Ui.SetDialogContent(this, body);
     }
 
     private void Change()
