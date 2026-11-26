@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <AvaloniaResource Include="Assets\logo_e.png" />
     <AvaloniaResource Include="Assets\Fonts\PlusJakartaSans-*.ttf" />
     <None Update="Assets\Fonts\PlusJakartaSans-OFL.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <PackageReference Include="Avalonia" Version="12.1.5" />

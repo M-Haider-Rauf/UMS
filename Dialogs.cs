@@ -118,13 +118,13 @@ internal sealed class LoginPanel : Border
         CornerRadius = Ui.TileRadius;
         BoxShadow = Ui.TileShadow;
         Padding = new Thickness(20);
-        Margin = new Thickness(16);
+        Margin = new Thickness(16, 12);
         Width = 456;
         HorizontalAlignment = HorizontalAlignment.Center;
         VerticalAlignment = VerticalAlignment.Center;
 
         var form = Ui.Vertical(12);
-        form.Children.Add(Ui.Identity(42));
+        form.Children.Add(Ui.Identity(112, stacked: true));
         var heading = Ui.Vertical(4);
         heading.Children.Add(Ui.PageTitle(isFirstRun ? "Create your account" : "Sign in"));
         heading.Children.Add(Ui.MutedText(isFirstRun ? "Set up the administrator account for this computer." : "Sign in to manage university records."));

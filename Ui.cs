@@ -5,11 +5,15 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 
 namespace UniversityManagementSystem;
 
 internal static class Ui
 {
+    public const string UniversityName = "University of Gujrat";
+
     public static readonly IBrush Ground = Brush("#ECEFF2");
     public static readonly IBrush Sheet = Brush("#FFFFFF");
     public static readonly IBrush Raised = Brush("#F6F8FA");
@@ -38,6 +42,11 @@ internal static class Ui
     public static readonly BoxShadows AccentShadow = BoxShadows.Parse("0 8 24 -4 #47DE2454");
 
     private static readonly FontFeatureCollection Tabular = FontFeatureCollection.Parse("+tnum");
+    private static readonly Lazy<Bitmap> UniversityLogo = new(() =>
+    {
+        using var stream = AssetLoader.Open(new Uri("avares://UniversityManagementSystem/Assets/logo_e.png"));
+        return new Bitmap(stream);
+    });
     private static readonly FuncDataTemplate<string> ChoiceTemplate = new((value, _) => new TextBlock
     {
         Text = value,
@@ -227,35 +236,26 @@ internal static class Ui
         };
     }
 
-    public static StackPanel Identity(double discSize)
+    public static StackPanel Identity(double logoWidth, bool stacked = false)
     {
-        var mark = Text("U", 19, Accent, FontWeight.SemiBold);
-        mark.HorizontalAlignment = HorizontalAlignment.Center;
+        var logo = new Image
+        {
+            Source = UniversityLogo.Value,
+            Width = logoWidth,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        AutomationProperties.SetName(logo, UniversityName);
+        RenderOptions.SetBitmapInterpolationMode(logo, BitmapInterpolationMode.HighQuality);
+        var label = MutedText("Registrar workspace", 11);
+        label.HorizontalAlignment = HorizontalAlignment.Center;
         return new StackPanel
         {
-            Orientation = Orientation.Horizontal,
+            Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 10,
-            Children =
-            {
-                new Border
-                {
-                    Child = mark,
-                    Width = discSize,
-                    Height = discSize,
-                    CornerRadius = PillRadius,
-                    BorderThickness = new Thickness(1),
-                    BorderBrush = CoreStroke,
-                    Background = Sheet,
-                    BoxShadow = TileShadow
-                },
-                new StackPanel
-                {
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Spacing = 2,
-                    Children = { Text("University", 15, Ink, FontWeight.SemiBold), MutedText("Registrar workspace", 11) }
-                }
-            }
+            HorizontalAlignment = stacked ? HorizontalAlignment.Center : HorizontalAlignment.Left,
+            Spacing = 8,
+            Children = { logo, label }
         };
     }
 

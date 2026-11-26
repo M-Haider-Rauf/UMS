@@ -69,7 +69,7 @@ internal sealed class MainWindow : Window
                 RenderCurrentPage(refreshTermSelector: false);
         };
 
-        Title = "University · Registrar";
+        Title = $"{Ui.UniversityName} · Registrar";
         Width = 1440;
         Height = 900;
         MinWidth = 960;
@@ -145,7 +145,7 @@ internal sealed class MainWindow : Window
         {
             Orientation = Orientation.Horizontal,
             Spacing = 8,
-            Children = { Ui.MutedText("University", 11), Ui.MutedText("/", 11), _status }
+            Children = { Ui.MutedText(Ui.UniversityName, 11), Ui.MutedText("/", 11), _status }
         }, new Thickness(16, 6));
         Grid.SetRow(footer, 2);
         main.Children.Add(footer);
@@ -157,9 +157,9 @@ internal sealed class MainWindow : Window
 
     private void BuildSidebar()
     {
-        var layout = new Grid { RowDefinitions = new RowDefinitions("64,*"), RowSpacing = 4 };
-        var identity = Ui.Identity(40);
-        identity.Margin = new Thickness(6, 0);
+        var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 4 };
+        var identity = Ui.Identity(80);
+        identity.Margin = new Thickness(0, 4, 0, 8);
         layout.Children.Add(identity);
 
         var groups = new StackPanel { Spacing = 12, Margin = new Thickness(2, 4) };
