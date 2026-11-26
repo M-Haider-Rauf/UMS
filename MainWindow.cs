@@ -10,18 +10,19 @@ using Avalonia.Media;
 
 namespace UniversityManagementSystem;
 
-internal sealed class MainWindow : Window
+internal sealed partial class MainWindow : Window
 {
     private readonly UniversityDatabase _database;
-    private readonly Grid _application = new();
-    private readonly Border _sidebar = Ui.Card(padding: new Thickness(12));
-    private readonly ContentControl _pageHost = new();
-    private readonly TextBlock _status = Ui.MutedText("Ready", 12);
-    private readonly ComboBox _termSelector;
+    private Grid _application = null!;
+    private Border _sidebar = null!;
+    private ContentControl _pageHost = null!;
+    private TextBlock _status = null!;
+    private ComboBox _termSelector = null!;
     private readonly List<(Button Button, TextBlock Label, Ellipse Node)> _navigationItems = [];
     private Button? _menuButton;
     private TextBlock? _toolbarUsername;
-    private string _username = string.Empty;
+    private SignedInUser? _user;
+    private bool IsAdmin => _user?.Role == UserRole.Admin;
     private string _route = "overview";
     private string _archiveMode = "Active records";
     private long _termId;
@@ -30,7 +31,7 @@ internal sealed class MainWindow : Window
     private bool _sidebarOpen;
     private bool _refreshingTermSelector;
 
-    private static readonly (string Id, string Label, string Group)[] Navigation =
+    private static readonly (string Id, string Label, string Group)[] AdminNavigation =
     [
         ("overview", "Overview", "Workspace"),
         ("students", "Students", "People"),
@@ -45,30 +46,38 @@ internal sealed class MainWindow : Window
         ("exams", "Exams & results", "Academic operations"),
         ("tuition", "Student fees", "Finance"),
         ("salaries", "Faculty salaries", "Finance"),
+        ("accounts", "Accounts", "Workspace"),
         ("settings", "Settings", "Workspace")
     ];
+
+    private static readonly (string Id, string Label, string Group)[] TeacherNavigation =
+    [
+        ("my-classes", "My classes", "Teaching"),
+        ("attendance", "Attendance", "Teaching"),
+        ("exams", "Exams & results", "Teaching"),
+        ("settings", "Settings", "Workspace")
+    ];
+
+    private static readonly (string Id, string Label, string Group)[] StudentNavigation =
+    [
+        ("my-courses", "My courses", "Academics"),
+        ("my-attendance", "Attendance", "Academics"),
+        ("my-results", "Results", "Academics"),
+        ("my-fees", "Fees", "Finance"),
+        ("settings", "Settings", "Workspace")
+    ];
+
+    private (string Id, string Label, string Group)[] Navigation => _user?.Role switch
+    {
+        UserRole.Admin => AdminNavigation,
+        UserRole.Teacher => TeacherNavigation,
+        UserRole.Student => StudentNavigation,
+        _ => []
+    };
 
     public MainWindow(UniversityDatabase database)
     {
         _database = database;
-        _termSelector = Ui.Select(database.GetChoices(
-            "SELECT Id,Name FROM Term WHERE IsArchived=0 ORDER BY CASE Status WHEN 'Active' THEN 0 WHEN 'Upcoming' THEN 1 ELSE 2 END,StartDate DESC"));
-        if (_termSelector.Items.Count == 0)
-            _termSelector.Items.Add(Ui.ChoiceItem("No academic terms", string.Empty));
-        if (long.TryParse(Ui.SelectedId(_termSelector), CultureInfo.InvariantCulture, out var firstTerm))
-            _termId = firstTerm;
-        _termSelector.SelectionChanged += (_, _) =>
-        {
-            if (_refreshingTermSelector)
-                return;
-            if (long.TryParse(Ui.SelectedId(_termSelector), CultureInfo.InvariantCulture, out var selected))
-                _termId = selected;
-            else
-                _termId = 0;
-            if (_route == "overview")
-                RenderCurrentPage(refreshTermSelector: false);
-        };
-
         Title = $"{Ui.UniversityName} · Registrar";
         Width = 1440;
         Height = 900;
@@ -83,10 +92,7 @@ internal sealed class MainWindow : Window
                 UpdateShellLayout();
         };
 
-        if (database.NeedsSetup)
-            ShowAuthentication(firstRun: true);
-        else
-            ShowAuthentication(firstRun: false);
+        ShowAuthentication(database.NeedsSetup);
     }
 
     private void OnKeyDown(object? sender, KeyEventArgs args)
@@ -98,29 +104,56 @@ internal sealed class MainWindow : Window
         }
     }
 
-    private void ShowAuthentication(bool firstRun)
+    private void ShowAuthentication(bool firstRun, string? message = null)
     {
-        _username = string.Empty;
+        _database.SignOut();
+        _user = null;
         _sidebarOpen = false;
-        _pageHost.Content = null;
-        var panel = new LoginPanel(_database, firstRun, username =>
+        _navigationItems.Clear();
+        _menuButton = null;
+        _toolbarUsername = null;
+        _route = string.Empty;
+        _archiveMode = "Active records";
+        _termId = 0;
+        _attendanceOfferingId = 0;
+        _examOfferingId = 0;
+        _refreshingTermSelector = false;
+
+        var panel = new LoginPanel(_database, firstRun, user =>
         {
-            _username = username;
+            _user = user;
             BuildApplicationShell();
-        });
+        }, OpenAccountClaim, message);
         var scroll = Ui.Scroll(panel);
         scroll.VerticalContentAlignment = VerticalAlignment.Center;
         Content = scroll;
+
+        _application = new Grid();
+        _sidebar = Ui.Card(padding: new Thickness(12));
+        _pageHost = new ContentControl();
+        _status = Ui.MutedText("Ready", 12);
+        _termSelector = Ui.Select([]);
+    }
+
+    private async Task<string?> OpenAccountClaim()
+    {
+        var dialog = new AccountClaimWindow(_database);
+        return await dialog.ShowDialog<string?>(this);
     }
 
     private void BuildApplicationShell()
     {
-        if (_application.Children.Count > 0)
+        _route = Navigation[0].Id;
+        _termSelector.SelectionChanged += (_, _) =>
         {
-            Content = _application;
-            Navigate("overview");
-            return;
-        }
+            if (_refreshingTermSelector || !IsAdmin)
+                return;
+            _termId = long.TryParse(Ui.SelectedId(_termSelector), CultureInfo.InvariantCulture, out var selected)
+                ? selected
+                : 0;
+            if (_route == "overview")
+                RenderCurrentPage(refreshTermSelector: false);
+        };
 
         _application.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(228)));
         _application.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
@@ -246,7 +279,13 @@ internal sealed class MainWindow : Window
         Grid.SetColumn(menu, 0);
         grid.Children.Add(menu);
 
-        var pageName = Ui.MutedText("Registrar workspace", 13);
+        var user = _user!;
+        var pageName = Ui.MutedText(user.Role switch
+        {
+            UserRole.Teacher => "Teacher workspace",
+            UserRole.Student => "Student workspace",
+            _ => "Registrar workspace"
+        }, 13);
         Grid.SetColumn(pageName, 1);
         grid.Children.Add(pageName);
 
@@ -256,14 +295,15 @@ internal sealed class MainWindow : Window
         _termSelector.MaxWidth = 280;
         term.Children.Add(_termSelector);
         Grid.SetColumn(term, 2);
+        term.IsVisible = IsAdmin;
         grid.Children.Add(term);
 
         var account = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
-        var username = Ui.Text(_username, 13, Ui.Ink, FontWeight.SemiBold);
+        var username = Ui.Text(user.Username, 13, Ui.Ink, FontWeight.SemiBold);
         username.MaxWidth = 160;
         username.TextWrapping = TextWrapping.NoWrap;
         username.TextTrimming = TextTrimming.CharacterEllipsis;
-        ToolTip.SetTip(username, _username);
+        ToolTip.SetTip(username, user.Username);
         _toolbarUsername = username;
         account.Children.Add(username);
         var logout = Ui.Button("Sign out");
@@ -276,7 +316,7 @@ internal sealed class MainWindow : Window
 
     private void UpdateShellLayout()
     {
-        if (_application.ColumnDefinitions.Count < 2)
+        if (_user is null || _application.ColumnDefinitions.Count < 2)
             return;
         var width = ClientSize.Width > 0 ? ClientSize.Width : Width;
         var narrow = width < 1120;
@@ -293,6 +333,8 @@ internal sealed class MainWindow : Window
 
     private void Navigate(string route)
     {
+        if (!Navigation.Any(item => item.Id == route))
+            return;
         _route = route;
         _sidebarOpen = false;
         UpdateShellLayout();
@@ -302,21 +344,45 @@ internal sealed class MainWindow : Window
 
     private void RenderCurrentPage(bool refreshTermSelector = true)
     {
-        if (_route == "overview" && refreshTermSelector)
-            RefreshTermSelector();
-        _pageHost.Content = _route switch
+        if (!Navigation.Any(item => item.Id == _route))
+            return;
+
+        try
         {
-            "overview" => BuildDashboard(),
-            "enrollment" => BuildEnrollmentPage(),
-            "attendance" => BuildAttendancePage(),
-            "exams" => BuildExamsPage(),
-            "tuition" => BuildTuitionPage(),
-            "salaries" => BuildSalaryPage(),
-            "settings" => BuildSettingsPage(),
-            _ when Catalogue.Entities.TryGetValue(_route, out var definition) => BuildEntityPage(definition),
-            _ => BuildDashboard()
-        };
-        _status.Text = $"{_database.Currency} · Stored on this computer";
+            _database.CheckSession();
+            if (_route == "overview" && refreshTermSelector)
+                RefreshTermSelector();
+            _pageHost.Content = _route switch
+            {
+                "overview" => BuildDashboard(),
+                "enrollment" => BuildEnrollmentPage(),
+                "attendance" => BuildAttendancePage(),
+                "exams" => BuildExamsPage(),
+                "tuition" => BuildTuitionPage(),
+                "salaries" => BuildSalaryPage(),
+                "accounts" => BuildAccountsPage(),
+                "my-classes" => BuildMyClassesPage(),
+                "my-courses" => BuildMyCoursesPage(),
+                "my-attendance" => BuildMyCourseDetail(showResults: false),
+                "my-results" => BuildMyCourseDetail(showResults: true),
+                "my-fees" => BuildMyFeesPage(),
+                "settings" => BuildSettingsPage(),
+                _ => BuildEntityPage(Catalogue.Entities[_route])
+            };
+            _status.Text = IsAdmin ? $"{_database.Currency} · Stored on this computer" : "Stored on this computer";
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            try
+            {
+                _database.CheckSession();
+                _pageHost.Content = Ui.Banner(error.Message, true);
+            }
+            catch (UnauthorizedAccessException expired)
+            {
+                ShowAuthentication(firstRun: false, expired.Message);
+            }
+        }
     }
 
     private void RefreshTermSelector()
@@ -833,14 +899,8 @@ internal sealed class MainWindow : Window
 
     private Control BuildAttendancePage()
     {
-        var offerings = Ui.Select(_database.GetChoices("SELECT O.Id,C.Code || ' · ' || C.Name || ' / ' || T.Name FROM CourseOffering O JOIN Course C ON C.Id=O.CourseId JOIN Term T ON T.Id=O.TermId WHERE O.IsArchived=0 ORDER BY T.StartDate DESC,C.Code"), _attendanceOfferingId == 0 ? null : _attendanceOfferingId.ToString(CultureInfo.InvariantCulture));
-        if (long.TryParse(Ui.SelectedId(offerings), CultureInfo.InvariantCulture, out var selected) && _attendanceOfferingId == 0)
-            _attendanceOfferingId = selected;
-        offerings.SelectionChanged += (_, _) =>
-        {
-            if (long.TryParse(Ui.SelectedId(offerings), CultureInfo.InvariantCulture, out var value))
-                _attendanceOfferingId = value;
-        };
+        var classes = _database.GetClassOfferings();
+        var offerings = ClassSelector(classes, _attendanceOfferingId);
         var date = Ui.Input("YYYY-MM-DD", Ui.CurrentDate);
         var roster = new StackPanel { Spacing = 0 };
         var summary = new StackPanel { Spacing = 8 };
@@ -856,19 +916,23 @@ internal sealed class MainWindow : Window
             roster.Children.Clear();
             summary.Children.Clear();
             feedback.Text = string.Empty;
-            if (_attendanceOfferingId == 0)
+            var offeringId = SelectedIdOrZero(offerings);
+            _attendanceOfferingId = offeringId;
+            var course = classes.FirstOrDefault(item => item.Id == offeringId);
+            if (course is null)
             {
-                roster.Children.Add(Ui.Banner("Create a course offering before recording attendance."));
-                RenderAttendanceSummary(summary);
+                roster.Children.Add(Ui.Banner(IsAdmin ? "Create a course offering before recording attendance." : "You have no assigned course offerings."));
                 return;
             }
+            var attendanceDate = date.Text ?? string.Empty;
+            var canRecord = IsAdmin || course.CanRecord;
             try
             {
-                var students = _database.GetAttendance(_attendanceOfferingId, date.Text ?? string.Empty);
+                var students = _database.GetAttendance(offeringId, attendanceDate);
                 if (students.Count == 0)
                 {
                     roster.Children.Add(Ui.Banner("This offering has no enrolled students yet."));
-                    RenderAttendanceSummary(summary);
+                    RenderAttendanceSummary(summary, offeringId);
                     return;
                 }
 
@@ -877,6 +941,7 @@ internal sealed class MainWindow : Window
                 {
                     var selector = Ui.Select(statusOptions, student.Status);
                     selector.MinWidth = 138;
+                    selector.IsEnabled = canRecord;
                     entries.Add((student, selector));
                 }
                 var header = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(new GridLength(190)) }, MinHeight = 36 };
@@ -906,11 +971,13 @@ internal sealed class MainWindow : Window
                 {
                     try
                     {
+                        if (date.Text != attendanceDate)
+                            throw new InvalidOperationException("Load the roster for the selected date before saving.");
                         var records = entries.ToDictionary(x => x.Student.StudentId, x => Ui.SelectedId(x.Status));
-                        _database.SaveAttendance(_attendanceOfferingId, date.Text ?? string.Empty, records);
+                        _database.SaveAttendance(offeringId, attendanceDate, records);
                         feedback.Foreground = Ui.SuccessInk;
                         feedback.Text = "Attendance saved for this date.";
-                        RenderAttendanceSummary(summary);
+                        RenderAttendanceSummary(summary, offeringId);
                     }
                     catch (Exception exception)
                     {
@@ -918,8 +985,11 @@ internal sealed class MainWindow : Window
                         feedback.Text = EntityEditorWindow.FriendlyError(exception);
                     }
                 };
-                roster.Children.Add(new Border { Margin = new Thickness(0, 14, 0, 0), Child = save });
-                RenderAttendanceSummary(summary);
+                if (canRecord)
+                    roster.Children.Add(new Border { Margin = new Thickness(0, 14, 0, 0), Child = save });
+                else
+                    roster.Children.Add(Ui.MutedText("Attendance is read-only for this course offering.", 12));
+                RenderAttendanceSummary(summary, offeringId);
             }
             catch (Exception exception)
             {
@@ -929,6 +999,7 @@ internal sealed class MainWindow : Window
 
         var load = Ui.Button("Load roster");
         load.Click += (_, _) => LoadRoster();
+        offerings.SelectionChanged += (_, _) => LoadRoster();
         var controls = new Grid { ColumnDefinitions = new ColumnDefinitions("2*,*,Auto"), ColumnSpacing = 12 };
         var offeringField = Ui.Field("Course offering", offerings);
         var dateField = Ui.Field("Attendance date", date, "Use YYYY-MM-DD.");
@@ -950,10 +1021,10 @@ internal sealed class MainWindow : Window
         return PageFrame("Attendance", "Mark each enrolled student once per course and date.", null, body);
     }
 
-    private void RenderAttendanceSummary(StackPanel host)
+    private void RenderAttendanceSummary(StackPanel host, long offeringId)
     {
         host.Children.Clear();
-        var summary = _database.GetAttendanceSummary(_attendanceOfferingId);
+        var summary = _database.GetAttendanceSummary(offeringId);
         host.Children.Add(Ui.SectionTitle("Attendance totals"));
         host.Children.Add(Ui.MutedText("The rate uses present, late, and absent records. Excused and unrecorded days are excluded.", 12));
         var labels = new[] { "Student ID", "Student", "Present", "Late", "Absent", "Excused", "Attendance rate" };
@@ -977,20 +1048,31 @@ internal sealed class MainWindow : Window
 
     private Control BuildExamsPage()
     {
-        var offerings = Ui.Select(_database.GetChoices("SELECT O.Id,C.Code || ' · ' || C.Name || ' / ' || T.Name FROM CourseOffering O JOIN Course C ON C.Id=O.CourseId JOIN Term T ON T.Id=O.TermId WHERE O.IsArchived=0 ORDER BY T.StartDate DESC,C.Code"), _examOfferingId == 0 ? null : _examOfferingId.ToString(CultureInfo.InvariantCulture));
-        if (long.TryParse(Ui.SelectedId(offerings), CultureInfo.InvariantCulture, out var selected) && _examOfferingId == 0)
-            _examOfferingId = selected;
+        var classes = _database.GetClassOfferings();
+        var offerings = ClassSelector(classes, _examOfferingId);
+        var offeringId = SelectedIdOrZero(offerings);
+        _examOfferingId = offeringId;
+        var course = classes.FirstOrDefault(item => item.Id == offeringId);
+        var canManage = course is not null && (IsAdmin || course.CanManageExams);
+        var canRecord = course is not null && (IsAdmin || course.CanRecord);
         offerings.SelectionChanged += (_, _) =>
         {
-            if (long.TryParse(Ui.SelectedId(offerings), CultureInfo.InvariantCulture, out var value))
-            {
-                _examOfferingId = value;
-                RenderCurrentPage();
-            }
+            _examOfferingId = SelectedIdOrZero(offerings);
+            RenderCurrentPage();
         };
 
         var body = Ui.Vertical(16);
         body.Children.Add(Ui.Card(Ui.Field("Course offering", offerings), new Thickness(16)));
+        if (course is null)
+        {
+            body.Children.Add(Ui.Banner(IsAdmin ? "Create a course offering before adding exams." : "You have no assigned course offerings."));
+            return PageFrame("Exams & results", "Review exams and calculated grades by course offering.", null, body);
+        }
+        if (!canManage)
+            body.Children.Add(Ui.Banner("Exams and marks are read-only for this course offering."));
+        else if (!canRecord)
+            body.Children.Add(Ui.Banner("Marks can be recorded when the term becomes active."));
+
         var error = Ui.Feedback(Ui.Danger);
         var examName = Ui.Input("For example, Midterm examination");
         var examDate = Ui.Input("YYYY-MM-DD", Ui.CurrentDate);
@@ -1005,10 +1087,8 @@ internal sealed class MainWindow : Window
         {
             try
             {
-                if (_examOfferingId == 0)
-                    throw new InvalidOperationException("Choose a course offering first.");
                 var maximum = ParseDecimal(examMaximum.Text, "Maximum mark");
-                _database.CreateExam(_examOfferingId, examName.Text ?? string.Empty, examDate.Text ?? string.Empty, maximum);
+                _database.CreateExam(offeringId, examName.Text ?? string.Empty, examDate.Text ?? string.Empty, maximum);
                 RenderCurrentPage();
             }
             catch (Exception exception)
@@ -1022,12 +1102,13 @@ internal sealed class MainWindow : Window
         examForm.Children.Add(examFields);
         examForm.Children.Add(error);
         examForm.Children.Add(addExam);
-        body.Children.Add(Ui.Card(examForm));
+        if (canManage)
+            body.Children.Add(Ui.Card(examForm));
 
-        IReadOnlyList<ExamEntry> exams = _examOfferingId == 0 ? Array.Empty<ExamEntry>() : _database.GetExams(_examOfferingId);
+        IReadOnlyList<ExamEntry> exams = offeringId == 0 ? Array.Empty<ExamEntry>() : _database.GetExams(offeringId);
         var examChoices = exams.Select(x => new Choice(x.Id.ToString(CultureInfo.InvariantCulture), $"{x.Name} · max {x.MaximumMark:0.##}")).ToArray();
         var examPicker = Ui.Select(examChoices);
-        IReadOnlyList<Choice> enrolled = _examOfferingId == 0 ? Array.Empty<Choice>() : _database.GetEnrolledStudents(_examOfferingId);
+        IReadOnlyList<Choice> enrolled = offeringId == 0 ? Array.Empty<Choice>() : _database.GetEnrolledStudents(offeringId);
         var studentPicker = Ui.Select(enrolled);
         var markInput = Ui.Input("0");
         var markError = Ui.Feedback(Ui.Danger);
@@ -1056,12 +1137,13 @@ internal sealed class MainWindow : Window
         markForm.Children.Add(Ui.Row((Ui.Field("Exam", examPicker), 1.2), (Ui.Field("Student", studentPicker), 1.3), (Ui.Field("Mark", markInput), 0.45)));
         markForm.Children.Add(markError);
         markForm.Children.Add(saveMark);
-        body.Children.Add(Ui.Card(markForm));
+        if (canRecord)
+            body.Children.Add(Ui.Card(markForm));
 
         var examList = new StackPanel { Spacing = 0 };
         foreach (var exam in exams)
         {
-            var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(new GridLength(142)) }, ColumnSpacing = 8, MinHeight = 48 };
+            var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(new GridLength(canManage ? 142 : 0)) }, ColumnSpacing = 8, MinHeight = 48 };
             AddTableCell(row, 0, exam.Name, bold: true);
             var date = Ui.MutedText(exam.ExamDate, 12);
             Grid.SetColumn(date, 1);
@@ -1080,7 +1162,8 @@ internal sealed class MainWindow : Window
             delete.Click += async (_, _) => await DeleteExam(exam);
             actions.Children.Add(delete);
             Grid.SetColumn(actions, 3);
-            row.Children.Add(actions);
+            if (canManage)
+                row.Children.Add(actions);
             examList.Children.Add(row);
             examList.Children.Add(Ui.Hairline());
         }
@@ -1092,7 +1175,7 @@ internal sealed class MainWindow : Window
             Children = { Ui.SectionTitle("Exams"), Ui.Table(examList) }
         }));
 
-        IReadOnlyList<ResultEntry> results = _examOfferingId == 0 ? Array.Empty<ResultEntry>() : _database.GetResults(_examOfferingId);
+        IReadOnlyList<ResultEntry> results = offeringId == 0 ? Array.Empty<ResultEntry>() : _database.GetResults(offeringId);
         var resultRows = new StackPanel { Spacing = 0 };
         var tableHead = BuildRecordHeader(
         [
@@ -1118,7 +1201,7 @@ internal sealed class MainWindow : Window
             Children =
             {
                 Ui.SectionTitle("Results"),
-                Ui.MutedText("A grade is published when every exam has a mark.", 12),
+                Ui.MutedText("Grades are calculated when every exam has a mark. Students see results after the term is completed.", 12),
                 Ui.Table(resultRows, 700)
             }
         }));
@@ -1333,8 +1416,8 @@ internal sealed class MainWindow : Window
     {
         var body = Ui.Vertical(20);
         var account = Ui.Vertical(14);
-        account.Children.Add(Ui.SectionTitle("Administrator account"));
-        account.Children.Add(Ui.MutedText($"Signed in as {_username}.", 13));
+        account.Children.Add(Ui.SectionTitle(IsAdmin ? "Administrator account" : "Your account"));
+        account.Children.Add(Ui.MutedText($"Signed in as {_user!.Username}.", 13));
         var password = Ui.Button("Change password");
         password.HorizontalAlignment = HorizontalAlignment.Left;
         password.Click += async (_, _) =>
@@ -1344,6 +1427,8 @@ internal sealed class MainWindow : Window
         };
         account.Children.Add(password);
         body.Children.Add(Ui.Card(account));
+        if (!IsAdmin)
+            return PageFrame("Settings", "Manage your account password.", null, body);
 
         var currency = Ui.Input("PKR", _database.Currency);
         currency.MaxLength = 3;

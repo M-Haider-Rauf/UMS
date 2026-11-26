@@ -101,14 +101,15 @@ internal sealed class EntityEditorWindow : Window
 internal sealed class LoginPanel : Border
 {
     private readonly UniversityDatabase _database;
-    private readonly Action<string> _signedIn;
+    private readonly Action<SignedInUser> _signedIn;
     private readonly TextBox _username;
     private readonly TextBox? _currency;
     private readonly TextBox _password;
     private readonly TextBox? _confirm;
     private readonly TextBlock _error;
 
-    public LoginPanel(UniversityDatabase database, bool isFirstRun, Action<string> signedIn)
+    public LoginPanel(UniversityDatabase database, bool isFirstRun, Action<SignedInUser> signedIn,
+        Func<Task<string?>> claimAccount, string? message = null)
     {
         _database = database;
         _signedIn = signedIn;
@@ -127,11 +128,11 @@ internal sealed class LoginPanel : Border
         form.Children.Add(Ui.Identity(112, stacked: true));
         var heading = Ui.Vertical(4);
         heading.Children.Add(Ui.PageTitle(isFirstRun ? "Create your account" : "Sign in"));
-        heading.Children.Add(Ui.MutedText(isFirstRun ? "Set up the administrator account for this computer." : "Sign in to manage university records."));
+        heading.Children.Add(Ui.MutedText(isFirstRun ? "Set up the administrator account for this computer." : "Sign in to your university workspace."));
         form.Children.Add(heading);
 
         var fields = Ui.Vertical(8);
-        _username = Ui.Input("Administrator username");
+        _username = Ui.Input(isFirstRun ? "Administrator username" : "Username");
         _username.Background = Ui.Sheet;
         _username.MaxLength = 64;
         fields.Children.Add(Ui.Field("Username", _username));
@@ -162,11 +163,31 @@ internal sealed class LoginPanel : Border
 
         form.Children.Add(Ui.Well(fields, new Thickness(12)));
         _error = Ui.Feedback(Ui.Danger);
+        _error.Text = message ?? string.Empty;
         form.Children.Add(_error);
         var submit = Ui.Button(isFirstRun ? "Create account" : "Sign in", primary: true);
         submit.HorizontalAlignment = HorizontalAlignment.Stretch;
         submit.Click += (_, _) => Submit(isFirstRun);
         form.Children.Add(submit);
+        if (!isFirstRun)
+        {
+            var notice = Ui.Feedback(Ui.SuccessInk);
+            var claim = Ui.Button("Claim account or reset password");
+            claim.HorizontalAlignment = HorizontalAlignment.Left;
+            claim.Click += async (_, _) =>
+            {
+                var username = await claimAccount();
+                if (username is null)
+                    return;
+                _error.Text = string.Empty;
+                notice.Text = "Your password is ready. Sign in to continue.";
+                _username.Text = username;
+                _password.Text = string.Empty;
+                _password.Focus();
+            };
+            form.Children.Add(claim);
+            form.Children.Add(notice);
+        }
         form.Children.Add(Ui.MutedText("Your records are stored on this computer.", 12));
         Child = form;
 
@@ -187,14 +208,12 @@ internal sealed class LoginPanel : Border
                 if (password != (_confirm?.Text ?? string.Empty))
                     throw new InvalidOperationException("The passwords do not match.");
                 _database.CreateAdministrator(_username.Text ?? string.Empty, password, _currency?.Text ?? "PKR");
-                _signedIn((_username.Text ?? string.Empty).Trim());
-                return;
             }
 
-            var username = _database.VerifyLogin(_username.Text ?? string.Empty, password);
-            if (username is null)
-                throw new InvalidOperationException("The username or password is incorrect.");
-            _signedIn(username);
+            var user = _database.SignIn(_username.Text ?? string.Empty, password);
+            if (user is null)
+                throw new InvalidOperationException("The username or password is incorrect, or this account is unavailable.");
+            _signedIn(user);
         }
         catch (Exception exception)
         {

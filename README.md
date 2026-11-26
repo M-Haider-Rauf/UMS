@@ -10,7 +10,11 @@ Install the .NET 10 SDK, then run:
 dotnet run --project UniversityManagementSystem.csproj
 ```
 
-On first launch, create the administrator username and password, and choose the three-letter currency code used for student fees and faculty salaries. Passwords are stored as salted PBKDF2 hashes. Use **Settings** to change the password or set the currency code before adding financial records, and **Sign out** to return to the login screen.
+On first launch, create the administrator username and password, and choose the three-letter currency code used for student fees and faculty salaries. Passwords are stored as salted PBKDF2 hashes. Use **Settings** to change your password and **Sign out** to return to the login screen.
+
+The administrator can issue a one-time claim code from **Accounts** for an existing faculty or student record. Give the code to the account holder so they can choose their username and password through **Claim account or reset password**. Codes expire after seven days. The administrator can also issue password reset codes and disable accounts.
+
+Teachers manage attendance, exams, and marks for their assigned classes in active terms and can prepare exams for upcoming terms. Students can view their own enrollments, attendance, and tuition records. Term completion releases exam marks and calculated grades to students.
 
 ## Publish self-contained desktop builds
 
@@ -26,6 +30,8 @@ On Linux, start `artifacts/linux-x64/UniversityManagementSystem`. On Windows, st
 ## Local data
 
 The database file is shown in **Settings**.
+
+Roles govern access within the desktop app. The operating system controls access to the SQLite file.
 
 - Linux uses `~/.local/share/UniversityManagementSystem/university.db`.
 - Windows uses `%LOCALAPPDATA%\UniversityManagementSystem\university.db`.

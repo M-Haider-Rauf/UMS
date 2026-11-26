@@ -13,10 +13,10 @@ internal sealed record ExamEntry(long Id, string Name, string ExamDate, decimal 
 internal sealed record ResultEntry(string StudentNumber, string StudentName, string MarkSummary, string Percentage, string Grade, bool IsPending);
 internal sealed record LedgerRow(long Id, IReadOnlyList<string> Values, bool CanPay, bool CanVoid);
 
-internal sealed class UniversityDatabase : IDisposable
+internal sealed partial class UniversityDatabase : IDisposable
 {
     private const int PasswordIterations = 210_000;
-    private const int CurrentSchemaVersion = 1;
+    private const int CurrentSchemaVersion = 2;
     private readonly string _connectionString;
 
     public UniversityDatabase()
@@ -79,6 +79,14 @@ internal sealed class UniversityDatabase : IDisposable
             transaction.Commit();
             return;
         }
+        if (schemaVersion == 0)
+            CreateBaseSchema(connection, transaction);
+        MigrateAccounts(connection, transaction);
+        transaction.Commit();
+    }
+
+    private static void CreateBaseSchema(SqliteConnection connection, SqliteTransaction transaction)
+    {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
@@ -183,103 +191,14 @@ internal sealed class UniversityDatabase : IDisposable
             INSERT INTO SchemaVersion(Version) VALUES (1);
             """;
         command.ExecuteNonQuery();
-        transaction.Commit();
-    }
-
-    public bool NeedsSetup
-    {
-        get
-        {
-            using var connection = Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "SELECT COUNT(*) FROM Administrator";
-            return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 0;
-        }
-    }
-
-    public void CreateAdministrator(string username, string password, string currency)
-    {
-        username = username.Trim();
-        if (username.Length < 3 || username.Length > 64)
-            throw new InvalidOperationException("Use a username between 3 and 64 characters.");
-        ValidatePassword(password);
-        ValidateCurrency(currency);
-        var salt = RandomNumberGenerator.GetBytes(16);
-        var hash = HashPassword(password, salt);
-
-        using var connection = Open();
-        using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = "INSERT INTO Administrator(Id,Username,Salt,PasswordHash) VALUES(1,$username,$salt,$hash)";
-        command.Parameters.AddWithValue("$username", username);
-        command.Parameters.AddWithValue("$salt", salt);
-        command.Parameters.AddWithValue("$hash", hash);
-        command.ExecuteNonQuery();
-        SetSetting(connection, transaction, "Currency", currency.Trim().ToUpperInvariant());
-        transaction.Commit();
-    }
-
-    public string? VerifyLogin(string username, string password)
-    {
-        using var connection = Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Username,Salt,PasswordHash FROM Administrator WHERE Username=$username COLLATE NOCASE";
-        command.Parameters.AddWithValue("$username", username.Trim());
-        using var reader = command.ExecuteReader();
-        if (!reader.Read())
-            return null;
-
-        var salt = (byte[])reader[1];
-        var expected = (byte[])reader[2];
-        var candidate = HashPassword(password, salt);
-        return CryptographicOperations.FixedTimeEquals(candidate, expected) ? reader.GetString(0) : null;
-    }
-
-    public void ChangePassword(string currentPassword, string newPassword)
-    {
-        ValidatePassword(newPassword);
-        using var connection = Open();
-        using var transaction = connection.BeginTransaction();
-        using var read = connection.CreateCommand();
-        read.Transaction = transaction;
-        read.CommandText = "SELECT Salt,PasswordHash FROM Administrator WHERE Id=1";
-        using var reader = read.ExecuteReader();
-        if (!reader.Read())
-            throw new InvalidOperationException("The administrator account is missing.");
-        var currentSalt = (byte[])reader[0];
-        var expected = (byte[])reader[1];
-        reader.Close();
-        if (!CryptographicOperations.FixedTimeEquals(HashPassword(currentPassword, currentSalt), expected))
-            throw new InvalidOperationException("The current password is incorrect.");
-
-        var newSalt = RandomNumberGenerator.GetBytes(16);
-        using var update = connection.CreateCommand();
-        update.Transaction = transaction;
-        update.CommandText = "UPDATE Administrator SET Salt=$salt, PasswordHash=$hash WHERE Id=1";
-        update.Parameters.AddWithValue("$salt", newSalt);
-        update.Parameters.AddWithValue("$hash", HashPassword(newPassword, newSalt));
-        update.ExecuteNonQuery();
-        transaction.Commit();
     }
 
     public string Currency => GetSetting("Currency") ?? "PKR";
 
-    public string Username
-    {
-        get
-        {
-            using var connection = Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "SELECT Username FROM Administrator WHERE Id=1";
-            return Convert.ToString(command.ExecuteScalar(), CultureInfo.InvariantCulture) ?? "Administrator";
-        }
-    }
-
     public void ChangeCurrency(string currency)
     {
         ValidateCurrency(currency);
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var transaction = connection.BeginTransaction();
         using (var history = connection.CreateCommand())
         {
@@ -295,6 +214,7 @@ internal sealed class UniversityDatabase : IDisposable
     private string? GetSetting(string key)
     {
         using var connection = Open();
+        RequireSession(connection);
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT Value FROM Setting WHERE Key=$key";
         command.Parameters.AddWithValue("$key", key);
@@ -315,7 +235,7 @@ internal sealed class UniversityDatabase : IDisposable
     {
         if (string.IsNullOrWhiteSpace(sql))
             return [];
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         using var reader = command.ExecuteReader();
@@ -328,7 +248,7 @@ internal sealed class UniversityDatabase : IDisposable
     public IReadOnlyList<EntityRecord> ListEntity(EntityDefinition definition, string search, string archiveMode,
         long? departmentId = null, long? termId = null)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         var archivedClause = archiveMode switch
         {
@@ -371,7 +291,7 @@ internal sealed class UniversityDatabase : IDisposable
 
     public IReadOnlyDictionary<string, string> GetEntity(EntityDefinition definition, long id)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = $"SELECT {string.Join(',', definition.Fields.Select(x => x.Name))} FROM {definition.Table} WHERE Id=$id";
         command.Parameters.AddWithValue("$id", id);
@@ -421,7 +341,7 @@ internal sealed class UniversityDatabase : IDisposable
         if (startDate is not null && endDate is not null && string.CompareOrdinal(endDate, startDate) < 0)
             throw new InvalidOperationException("The end date must fall on or after the start date.");
 
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -440,17 +360,26 @@ internal sealed class UniversityDatabase : IDisposable
 
     public void SetArchived(EntityDefinition definition, long id, bool archived)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = $"UPDATE {definition.Table} SET IsArchived=$archived WHERE Id=$id";
         command.Parameters.AddWithValue("$archived", archived ? 1 : 0);
         command.Parameters.AddWithValue("$id", id);
         command.ExecuteNonQuery();
+        if (archived && definition.Table is "Student" or "Faculty")
+        {
+            var role = definition.Table == "Student" ? UserRole.Student : UserRole.Teacher;
+            var (_, column) = ProfileMapping(role);
+            DisableProfileLogin(connection, transaction, column, id);
+        }
+        transaction.Commit();
     }
 
     public void DeleteEntity(EntityDefinition definition, long id)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = $"DELETE FROM {definition.Table} WHERE Id=$id";
         command.Parameters.AddWithValue("$id", id);
@@ -460,7 +389,7 @@ internal sealed class UniversityDatabase : IDisposable
 
     public DashboardData GetDashboard(long termId = 0)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
         var activeTerm = termId;
         if (activeTerm == 0)
         {
@@ -517,7 +446,7 @@ internal sealed class UniversityDatabase : IDisposable
 
     public void EnrollStudent(long studentId, long termId, long programId, long offeringId)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var transaction = connection.BeginTransaction();
         using (var verify = connection.CreateCommand())
         {
@@ -569,7 +498,7 @@ internal sealed class UniversityDatabase : IDisposable
 
     public IReadOnlyList<LedgerRow> ListEnrollments(string search)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT CE.Id,S.StudentNumber,S.FirstName || ' ' || S.LastName,P.Name,T.Name,C.Code || ' · ' || C.Name,
@@ -598,7 +527,7 @@ internal sealed class UniversityDatabase : IDisposable
         var date = ParseDate("Due date", dueDate);
         if (string.IsNullOrWhiteSpace(description) || description.Trim().Length > 200)
             throw new InvalidOperationException("Enter a description of 1 to 200 characters.");
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = "INSERT INTO TuitionCharge(StudentId,TermId,AmountMinor,DueDate,Description) VALUES($student,$term,$amount,$date,$description)";
         command.Parameters.AddWithValue("$student", studentId);
@@ -611,7 +540,7 @@ internal sealed class UniversityDatabase : IDisposable
 
     public IReadOnlyList<LedgerRow> ListTuition(string search)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT C.Id,S.StudentNumber,S.FirstName || ' ' || S.LastName,T.Name,C.Description,C.DueDate,
@@ -640,7 +569,7 @@ internal sealed class UniversityDatabase : IDisposable
 
     private IReadOnlyList<LedgerRow> ListPayments(string table, string fk, long id)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = $"SELECT Id,PaidAt,AmountMinor,Method,ifnull(Reference,'—'),Status,ifnull(VoidReason,'') FROM {table} WHERE {fk}=$id ORDER BY PaidAt DESC,Id DESC LIMIT 50";
         command.Parameters.AddWithValue("$id", id);
@@ -663,7 +592,7 @@ internal sealed class UniversityDatabase : IDisposable
         var minor = ToMinorUnits(amount);
         if (!DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
             throw new InvalidOperationException("Choose a valid salary month.");
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = "INSERT INTO FacultySalary(FacultyId,Month,AmountMinor) VALUES($faculty,$month,$amount)";
         command.Parameters.AddWithValue("$faculty", facultyId);
@@ -674,7 +603,7 @@ internal sealed class UniversityDatabase : IDisposable
 
     public IReadOnlyList<LedgerRow> ListSalaries(string search)
     {
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT S.Id,F.FacultyNumber,F.FirstName || ' ' || F.LastName,S.Month,S.AmountMinor,
@@ -714,7 +643,7 @@ internal sealed class UniversityDatabase : IDisposable
         if (!string.IsNullOrWhiteSpace(reference) && reference.Trim().Length > 100)
             throw new InvalidOperationException("The payment reference must be 100 characters or fewer.");
 
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var transaction = connection.BeginTransaction();
         using var check = connection.CreateCommand();
         check.Transaction = transaction;
@@ -742,7 +671,7 @@ internal sealed class UniversityDatabase : IDisposable
     {
         if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 200)
             throw new InvalidOperationException("Enter a void reason of 1 to 200 characters.");
-        using var connection = Open();
+        using var connection = OpenAdmin();
         using var command = connection.CreateCommand();
         command.CommandText = $"UPDATE {paymentTable} SET Status='Voided',VoidReason=$reason WHERE Id=$id AND Status='Paid'";
         command.Parameters.AddWithValue("$reason", reason.Trim());
@@ -755,7 +684,10 @@ internal sealed class UniversityDatabase : IDisposable
     {
         var parsedDate = ParseDate("Attendance date", date);
         using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        RequireTeachingAccess(connection, transaction, offeringId, TeachingAccess.Read);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT S.Id,S.StudentNumber,S.FirstName || ' ' || S.LastName,ifnull(A.Status,'Unrecorded')
             FROM CourseEnrollment CE JOIN Student S ON S.Id=CE.StudentId
@@ -774,7 +706,16 @@ internal sealed class UniversityDatabase : IDisposable
     public IReadOnlyList<AttendanceSummaryEntry> GetAttendanceSummary(long offeringId)
     {
         using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        RequireTeachingAccess(connection, transaction, offeringId, TeachingAccess.Read);
+        return ReadAttendanceSummary(connection, transaction, offeringId, studentId: null);
+    }
+
+    private static IReadOnlyList<AttendanceSummaryEntry> ReadAttendanceSummary(
+        SqliteConnection connection, SqliteTransaction transaction, long offeringId, long? studentId)
+    {
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT S.StudentNumber,S.FirstName || ' ' || S.LastName,
                 sum(CASE WHEN A.Status='Present' THEN 1 ELSE 0 END),
@@ -785,10 +726,11 @@ internal sealed class UniversityDatabase : IDisposable
                 sum(CASE WHEN A.Status IN ('Present','Late','Absent') THEN 1 ELSE 0 END)
             FROM CourseEnrollment CE JOIN Student S ON S.Id=CE.StudentId
             LEFT JOIN Attendance A ON A.StudentId=CE.StudentId AND A.CourseOfferingId=CE.CourseOfferingId
-            WHERE CE.CourseOfferingId=$offering
+            WHERE CE.CourseOfferingId=$offering AND ($student IS NULL OR CE.StudentId=$student)
             GROUP BY CE.StudentId ORDER BY S.LastName,S.FirstName
             """;
         command.Parameters.AddWithValue("$offering", offeringId);
+        command.Parameters.AddWithValue("$student", (object?)studentId ?? DBNull.Value);
         using var reader = command.ExecuteReader();
         var rows = new List<AttendanceSummaryEntry>();
         while (reader.Read())
@@ -807,6 +749,20 @@ internal sealed class UniversityDatabase : IDisposable
         var parsedDate = ParseDate("Attendance date", date);
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
+        RequireTeachingAccess(connection, transaction, offeringId, TeachingAccess.Record);
+        using var enrollment = connection.CreateCommand();
+        enrollment.Transaction = transaction;
+        enrollment.CommandText = "SELECT StudentId FROM CourseEnrollment WHERE CourseOfferingId=$offering";
+        enrollment.Parameters.AddWithValue("$offering", offeringId);
+        var enrolledIds = new HashSet<long>();
+        using (var reader = enrollment.ExecuteReader())
+        {
+            while (reader.Read())
+                enrolledIds.Add(reader.GetInt64(0));
+        }
+        if (records.Keys.Any(id => !enrolledIds.Contains(id)))
+            throw new InvalidOperationException("Attendance can only be saved for students enrolled in this course offering.");
+
         foreach (var (studentId, status) in records)
         {
             if (status == "Unrecorded")
@@ -841,7 +797,10 @@ internal sealed class UniversityDatabase : IDisposable
     public IReadOnlyList<ExamEntry> GetExams(long offeringId)
     {
         using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        RequireTeachingAccess(connection, transaction, offeringId, TeachingAccess.Read);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "SELECT Id,Name,ExamDate,MaximumMark FROM Exam WHERE CourseOfferingId=$offering ORDER BY ExamDate,Name";
         command.Parameters.AddWithValue("$offering", offeringId);
         using var reader = command.ExecuteReader();
@@ -859,13 +818,17 @@ internal sealed class UniversityDatabase : IDisposable
             throw new InvalidOperationException("The maximum mark must be greater than zero.");
         var parsedDate = ParseDate("Exam date", date);
         using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        RequireTeachingAccess(connection, transaction, offeringId, TeachingAccess.ManageExams);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "INSERT INTO Exam(CourseOfferingId,Name,ExamDate,MaximumMark) VALUES($offering,$name,$date,$maximum)";
         command.Parameters.AddWithValue("$offering", offeringId);
         command.Parameters.AddWithValue("$name", name.Trim());
         command.Parameters.AddWithValue("$date", parsedDate);
         command.Parameters.AddWithValue("$maximum", maximumMark);
         command.ExecuteNonQuery();
+        transaction.Commit();
     }
 
     public void UpdateExam(long examId, string name, string date, decimal maximumMark)
@@ -876,7 +839,10 @@ internal sealed class UniversityDatabase : IDisposable
             throw new InvalidOperationException("The maximum mark must be greater than zero.");
         var parsedDate = ParseDate("Exam date", date);
         using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        RequireTeachingAccess(connection, transaction, examId, TeachingAccess.ManageExams, examId: true);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             UPDATE Exam SET Name=$name,ExamDate=$date,MaximumMark=$maximum
             WHERE Id=$id AND NOT EXISTS(SELECT 1 FROM Mark WHERE ExamId=$id AND Mark>$maximum)
@@ -887,12 +853,16 @@ internal sealed class UniversityDatabase : IDisposable
         command.Parameters.AddWithValue("$maximum", maximumMark);
         if (command.ExecuteNonQuery() == 0)
             throw new InvalidOperationException("This change is invalid. Check the maximum mark against marks already recorded.");
+        transaction.Commit();
     }
 
     public void DeleteExam(long examId)
     {
         using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        RequireTeachingAccess(connection, transaction, examId, TeachingAccess.ManageExams, examId: true);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "DELETE FROM Exam WHERE Id=$id";
         command.Parameters.AddWithValue("$id", examId);
         try
@@ -904,12 +874,16 @@ internal sealed class UniversityDatabase : IDisposable
         {
             throw new InvalidOperationException("An exam with recorded marks cannot be deleted.");
         }
+        transaction.Commit();
     }
 
     public IReadOnlyList<Choice> GetEnrolledStudents(long offeringId)
     {
         using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        RequireTeachingAccess(connection, transaction, offeringId, TeachingAccess.Read);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "SELECT S.Id,S.StudentNumber || ' · ' || S.FirstName || ' ' || S.LastName FROM CourseEnrollment CE JOIN Student S ON S.Id=CE.StudentId WHERE CE.CourseOfferingId=$offering ORDER BY S.LastName,S.FirstName";
         command.Parameters.AddWithValue("$offering", offeringId);
         using var reader = command.ExecuteReader();
@@ -924,7 +898,10 @@ internal sealed class UniversityDatabase : IDisposable
         if (mark < 0 || mark > 1_000_000)
             throw new InvalidOperationException("Enter a mark between zero and 1,000,000.");
         using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        RequireTeachingAccess(connection, transaction, examId, TeachingAccess.Record, examId: true);
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO Mark(ExamId,StudentId,Mark)
             SELECT E.Id,CE.StudentId,$mark FROM Exam E JOIN CourseEnrollment CE ON CE.CourseOfferingId=E.CourseOfferingId
@@ -936,12 +913,22 @@ internal sealed class UniversityDatabase : IDisposable
         command.Parameters.AddWithValue("$mark", mark);
         if (command.ExecuteNonQuery() == 0)
             throw new InvalidOperationException("This student must be enrolled in the exam's course, and the mark must not exceed the exam maximum.");
+        transaction.Commit();
     }
 
     public IReadOnlyList<ResultEntry> GetResults(long offeringId)
     {
         using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        RequireTeachingAccess(connection, transaction, offeringId, TeachingAccess.Read);
+        return ReadResults(connection, transaction, offeringId, studentId: null);
+    }
+
+    private static IReadOnlyList<ResultEntry> ReadResults(
+        SqliteConnection connection, SqliteTransaction transaction, long offeringId, long? studentId)
+    {
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT S.StudentNumber,S.FirstName || ' ' || S.LastName,
                 ifnull((SELECT group_concat(E.Name || ': ' ||
@@ -953,10 +940,11 @@ internal sealed class UniversityDatabase : IDisposable
                 (SELECT count(*) FROM Exam E JOIN Mark M ON M.ExamId=E.Id AND M.StudentId=S.Id WHERE E.CourseOfferingId=$offering),
                 (SELECT ifnull(sum(M.Mark),0) FROM Exam E JOIN Mark M ON M.ExamId=E.Id AND M.StudentId=S.Id WHERE E.CourseOfferingId=$offering),
                 (SELECT ifnull(sum(E.MaximumMark),0) FROM Exam E WHERE E.CourseOfferingId=$offering)
-            FROM CourseEnrollment CE JOIN Student S ON S.Id=CE.StudentId WHERE CE.CourseOfferingId=$offering
+            FROM CourseEnrollment CE JOIN Student S ON S.Id=CE.StudentId WHERE CE.CourseOfferingId=$offering AND ($student IS NULL OR CE.StudentId=$student)
             ORDER BY S.LastName,S.FirstName
             """;
         command.Parameters.AddWithValue("$offering", offeringId);
+        command.Parameters.AddWithValue("$student", (object?)studentId ?? DBNull.Value);
         using var reader = command.ExecuteReader();
         var rows = new List<ResultEntry>();
         while (reader.Read())
